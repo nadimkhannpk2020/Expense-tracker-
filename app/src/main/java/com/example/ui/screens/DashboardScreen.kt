@@ -140,6 +140,7 @@ fun DashboardScreen(
             ) {
                 RupeeFlowBrandMark(
                     appTitle = state.settings.appTitle,
+                    subtitle = "by Hamiflab",
                     modifier = Modifier.weight(1f)
                 )
 
@@ -616,6 +617,19 @@ fun DashboardScreen(
                     onClick = { onEditTransaction(tx) }
                 )
             }
+        }
+
+        // Developer Credit Footer
+        item {
+            Text(
+                text = stringResource(R.string.developer_credit),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
         }
     }
 

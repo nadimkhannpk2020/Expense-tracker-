@@ -374,7 +374,7 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = {
-                                createBackupLauncher.launch("RupeeFlow_Backup_${System.currentTimeMillis()}.json")
+                                createBackupLauncher.launch("HisabKhataAI_Backup_${System.currentTimeMillis()}.json")
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -411,7 +411,7 @@ fun SettingsScreen(
                                     val json = onExportBackupJson()
                                     val file = ExportManager.writeTextExportFile(
                                         context,
-                                        "RupeeFlow_FullBackup_${System.currentTimeMillis()}.json",
+                                        "HisabKhataAI_FullBackup_${System.currentTimeMillis()}.json",
                                         json
                                     )
                                     ExportManager.shareFile(context, file, "application/json", "Share JSON Backup")
@@ -448,6 +448,25 @@ fun SettingsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Reset Application Data")
                     }
+                }
+            }
+        }
+
+        // 5. About & Developer Info Card
+        item {
+            RupeeFlowCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("About Hisab Khata-AI", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Created & Developed by Hamiflab",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Package ID: com.hisabkhataai.hamiflab  •  Version 1.0",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

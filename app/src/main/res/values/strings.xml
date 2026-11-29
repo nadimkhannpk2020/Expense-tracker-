@@ -1,5 +1,6 @@
 <resources>
-    <string name="app_name">RupeeFlow</string>
+    <string name="app_name">Hisab Khata-AI</string>
+    <string name="developer_credit">Created &amp; Developed by Hamiflab</string>
     <string name="nav_home">Home</string>
     <string name="nav_ledger">Ledger</string>
     <string name="nav_add">Add</string>
@@ -22,7 +23,7 @@
     <string name="action_delete">Delete</string>
     <string name="action_confirm">Confirm</string>
     <string name="action_export">Export</string>
-    <string name="cd_brand_logo">RupeeFlow brand mark</string>
+    <string name="cd_brand_logo">Hisab Khata-AI brand mark</string>
     <string name="cd_theme_toggle">Toggle light or dark theme</string>
     <string name="cd_notifications">Notifications and reminders</string>
     <string name="cd_settings">Profile and settings</string>

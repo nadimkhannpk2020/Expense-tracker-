@@ -21,7 +21,7 @@ private val Context.rupeeFlowDataStore: DataStore<Preferences> by preferencesDat
 data class UserSettings(
     val userName: String = "Personal Profile",
     val userEmail: String = "",
-    val appTitle: String = "RupeeFlow",
+    val appTitle: String = "Hisab Khata-AI",
     val currency: CurrencyOption = CurrencyOption.INR,
     val dateFormat: DateFormatOption = DateFormatOption.DD_MMM_YYYY,
     val financialYearStart: FinancialYearStart = FinancialYearStart.APRIL,
@@ -46,7 +46,7 @@ class SettingsDataStore(private val context: Context) {
         UserSettings(
             userName = prefs[Keys.USER_NAME] ?: "Personal Profile",
             userEmail = prefs[Keys.USER_EMAIL] ?: "",
-            appTitle = prefs[Keys.APP_TITLE] ?: "RupeeFlow",
+            appTitle = prefs[Keys.APP_TITLE] ?: "Hisab Khata-AI",
             currency = CurrencyOption.fromCode(prefs[Keys.CURRENCY_CODE] ?: CurrencyOption.INR.code),
             dateFormat = DateFormatOption.fromPattern(
                 prefs[Keys.DATE_FORMAT] ?: DateFormatOption.DD_MMM_YYYY.pattern
@@ -63,7 +63,7 @@ class SettingsDataStore(private val context: Context) {
         context.rupeeFlowDataStore.edit { prefs ->
             prefs[Keys.USER_NAME] = name.trim().ifEmpty { "Personal Profile" }
             prefs[Keys.USER_EMAIL] = email.trim()
-            prefs[Keys.APP_TITLE] = appTitle.trim().ifEmpty { "RupeeFlow" }
+            prefs[Keys.APP_TITLE] = appTitle.trim().ifEmpty { "Hisab Khata-AI" }
         }
     }
 

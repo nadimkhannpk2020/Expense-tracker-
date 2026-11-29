@@ -181,7 +181,7 @@ object ExportManager {
 
         // Banner header
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 78f, headerBgPaint)
-        canvas.drawText("RupeeFlow Financial Report", margin, 34f, titlePaint)
+        canvas.drawText("Hisab Khata-AI Financial Report", margin, 34f, titlePaint)
         canvas.drawText("$reportTitle  •  $periodLabel", margin, 54f, subtitlePaint)
         canvas.drawText(
             "Generated: ${DateUtils.formatDateTime(System.currentTimeMillis(), datePattern)}",
@@ -244,10 +244,11 @@ object ExportManager {
             y += 13f
         }
 
+        canvas.drawText("Created & Developed by Hamiflab", margin, pageHeight - 20f, mutedPaint)
         canvas.drawText("Page $pageNum", pageWidth - margin - 40f, pageHeight - 20f, mutedPaint)
         pdf.finishPage(page)
 
-        val file = File(exportsDir(context), "RupeeFlow_Report_${System.currentTimeMillis()}.pdf")
+        val file = File(exportsDir(context), "HisabKhataAI_Report_${System.currentTimeMillis()}.pdf")
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
         return file

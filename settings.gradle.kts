@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RupeeFlow"
+rootProject.name = "Hisab Khata-AI"
 
 include(":app")

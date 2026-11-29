@@ -86,7 +86,7 @@ import com.example.viewmodel.BudgetAlertLevel
 
 @Composable
 fun RupeeFlowBrandMark(
-    appTitle: String = "RupeeFlow",
+    appTitle: String = "Hisab Khata-AI",
     subtitle: String? = null,
     modifier: Modifier = Modifier
 ) {

@@ -254,7 +254,7 @@ fun ReportsScreen(
                         )
                         val file = ExportManager.writeTextExportFile(
                             context,
-                            "RupeeFlow_${selectedReport.name}_${System.currentTimeMillis()}.xls",
+                            "HisabKhataAI_${selectedReport.name}_${System.currentTimeMillis()}.xls",
                             xml
                         )
                         ExportManager.shareFile(context, file, "application/vnd.ms-excel", "Share Excel Report")
@@ -276,7 +276,7 @@ fun ReportsScreen(
                         )
                         val file = ExportManager.writeTextExportFile(
                             context,
-                            "RupeeFlow_${selectedReport.name}_${System.currentTimeMillis()}.csv",
+                            "HisabKhataAI_${selectedReport.name}_${System.currentTimeMillis()}.csv",
                             csv
                         )
                         ExportManager.shareFile(context, file, "text/csv", "Share CSV Report")

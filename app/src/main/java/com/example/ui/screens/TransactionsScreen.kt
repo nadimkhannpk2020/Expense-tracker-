@@ -204,7 +204,7 @@ fun TransactionsScreen(
                                     )
                                     val file = ExportManager.writeTextExportFile(
                                         context,
-                                        "RupeeFlow_Ledger_${System.currentTimeMillis()}.csv",
+                                        "HisabKhataAI_Ledger_${System.currentTimeMillis()}.csv",
                                         csv
                                     )
                                     ExportManager.shareFile(context, file, "text/csv", "Export CSV")
@@ -225,7 +225,7 @@ fun TransactionsScreen(
                                     )
                                     val file = ExportManager.writeTextExportFile(
                                         context,
-                                        "RupeeFlow_Ledger_${System.currentTimeMillis()}.xls",
+                                        "HisabKhataAI_Ledger_${System.currentTimeMillis()}.xls",
                                         xml
                                     )
                                     ExportManager.shareFile(context, file, "application/vnd.ms-excel", "Export Excel")

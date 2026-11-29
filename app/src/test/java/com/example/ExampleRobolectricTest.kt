@@ -55,8 +55,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app name matches RupeeFlow`() {
-        assertEquals("RupeeFlow", context.getString(R.string.app_name))
+    fun `app name matches Hisab Khata-AI`() {
+        assertEquals("Hisab Khata-AI", context.getString(R.string.app_name))
     }
 
     @Test

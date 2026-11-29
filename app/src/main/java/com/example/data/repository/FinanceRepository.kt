@@ -280,7 +280,8 @@ class FinanceRepository(
         val settings = settingsDataStore.settingsFlow.first()
 
         val root = JSONObject().apply {
-            put("app", "RupeeFlow")
+            put("app", "Hisab Khata-AI")
+            put("developer", "Hamiflab")
             put("schemaVersion", 1)
             put("exportedAt", System.currentTimeMillis())
 
@@ -410,8 +411,9 @@ class FinanceRepository(
 
     suspend fun restoreFromBackupJson(jsonString: String): Result<Int> = runCatching {
         val root = JSONObject(jsonString)
-        require(root.optString("app") == "RupeeFlow" || root.has("transactions")) {
-            "Invalid RupeeFlow backup file format."
+        val appTag = root.optString("app")
+        require(appTag == "Hisab Khata-AI" || appTag == "RupeeFlow" || root.has("transactions")) {
+            "Invalid Hisab Khata-AI backup file format."
         }
 
         val accounts = mutableListOf<AccountEntity>()
@@ -557,7 +559,7 @@ class FinanceRepository(
                 UserSettings(
                     userName = s.optString("userName", "Personal Profile"),
                     userEmail = s.optString("userEmail", ""),
-                    appTitle = s.optString("appTitle", "RupeeFlow"),
+                    appTitle = s.optString("appTitle", "Hisab Khata-AI"),
                     currency = CurrencyOption.fromCode(s.optString("currency", "INR")),
                     dateFormat = DateFormatOption.fromPattern(s.optString("dateFormat", "dd MMM yyyy")),
                     financialYearStart = FinancialYearStart.fromName(s.optString("financialYearStart", "APRIL")),
