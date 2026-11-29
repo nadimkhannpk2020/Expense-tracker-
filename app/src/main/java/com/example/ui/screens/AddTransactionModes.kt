@@ -142,7 +142,7 @@ fun VoiceAiCaptureSection(
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (spoken.isNotBlank()) {
                     transcript = spoken
-                    parsedResult = VoiceExpenseParser.parse(spoken, state.categories)
+                    parsedResult = VoiceExpenseParser.parse(spoken, state.categories, state.allTransactions)
                     voiceStatus = "Transcript processed"
                 }
             }
@@ -328,7 +328,7 @@ fun VoiceAiCaptureSection(
                     OutlinedTextField(
                         value = manualPhraseInput,
                         onValueChange = { manualPhraseInput = it },
-                        placeholder = { Text("e.g., Spent 250 on lunch via UPI") },
+                        placeholder = { Text("e.g., Aaj chai par 40 rupaye kharch kiye") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -338,7 +338,7 @@ fun VoiceAiCaptureSection(
                         onClick = {
                             if (manualPhraseInput.isNotBlank()) {
                                 transcript = manualPhraseInput.trim()
-                                parsedResult = VoiceExpenseParser.parse(transcript, state.categories)
+                                parsedResult = VoiceExpenseParser.parse(transcript, state.categories, state.allTransactions)
                             }
                         },
                         modifier = Modifier.testTag("voice_parse_button")
@@ -495,15 +495,22 @@ fun VoiceAiCaptureSection(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Title", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Description", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(res.title, style = MaterialTheme.typography.titleSmall)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Category", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Suggested Category", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(res.matchedCategoryName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Date", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(res.dateLabel, style = MaterialTheme.typography.titleSmall)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),

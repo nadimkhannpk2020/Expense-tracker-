@@ -10,8 +10,10 @@ import com.example.data.model.TransactionType
 import com.example.util.CurrencyFormatter
 import com.example.util.ExportManager
 import com.example.util.ReceiptOcrParser
+import com.example.util.SmartCategorySuggester
 import com.example.util.VoiceExpenseParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,8 +30,71 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun smartCategorySuggesterMatchesAllStandardExpenseExamples() {
+        val cats = RupeeFlowDatabase.defaultCategories().mapIndexed { i, c -> c.copy(id = (i + 1).toLong()) }
+
+        val cases = listOf(
+            "Chai 40" to "Food & Dining",
+            "Petrol 500" to "Fuel",
+            "Medicine 300" to "Healthcare",
+            "Grocery 800" to "Groceries",
+            "Electricity Bill 1200" to "Electricity",
+            "Movie 250" to "Entertainment",
+            "School Fees 2000" to "Education",
+            "Rent 5000" to "Rent"
+        )
+
+        for ((input, expectedCategory) in cases) {
+            val result = SmartCategorySuggester.suggest(
+                description = input,
+                type = TransactionType.EXPENSE,
+                categories = cats,
+                history = emptyList()
+            )
+            assertTrue("Expected confident match for '$input'", result.hasConfidentMatch)
+            assertEquals("Wrong category for '$input'", expectedCategory, result.recommended?.name)
+            assertTrue("Expected alternatives for '$input'", result.alternatives.isNotEmpty())
+        }
+
+        // Verify Petrol suggests Transportation / Business Expenses as alternatives
+        val petrol = SmartCategorySuggester.suggest("Petrol 500", type = TransactionType.EXPENSE, categories = cats, history = emptyList())
+        val altNames = petrol.alternatives.map { it.name }
+        assertTrue(altNames.contains("Transportation"))
+        assertTrue(altNames.contains("Business Expenses"))
+    }
+
+    @Test
+    fun smartCategorySuggesterNeverGuessesFromAmountOnlyAndLearnsFromHistory() {
+        val cats = RupeeFlowDatabase.defaultCategories().mapIndexed { i, c -> c.copy(id = (i + 1).toLong()) }
+        val amountOnly = SmartCategorySuggester.suggest("500", type = TransactionType.EXPENSE, categories = cats, history = emptyList())
+        assertFalse("Should not claim confident match on numeric amount alone", amountOnly.hasConfidentMatch)
+
+        val businessCat = cats.first { it.name == "Business Expenses" }
+        val history = listOf(
+            TransactionEntity(
+                id = 10,
+                title = "Figma Subscription",
+                amount = 1200.0,
+                type = TransactionType.EXPENSE.name,
+                dateMillis = System.currentTimeMillis(),
+                categoryId = businessCat.id,
+                accountId = 1
+            )
+        )
+        val learned = SmartCategorySuggester.suggest("Figma renewal", type = TransactionType.EXPENSE, categories = cats, history = history)
+        assertTrue(learned.hasConfidentMatch)
+        assertEquals("Business Expenses", learned.recommended?.name)
+    }
+
+    @Test
     fun voiceExpenseParserHandlesEnglishAndHinglish() {
         val cats = RupeeFlowDatabase.defaultCategories().mapIndexed { i, c -> c.copy(id = (i + 1).toLong()) }
+
+        val hinglish = VoiceExpenseParser.parse("Aaj chai par 40 rupaye kharch kiye.", cats)
+        assertEquals(40.0, hinglish.amount, 0.01)
+        assertEquals("Chai", hinglish.title)
+        assertEquals("Food & Dining", hinglish.matchedCategoryName)
+        assertEquals("Today", hinglish.dateLabel)
 
         val lunch = VoiceExpenseParser.parse("Spent 250 rupees on lunch via UPI", cats)
         assertEquals(250.0, lunch.amount, 0.01)

@@ -60,13 +60,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.TransactionEntity
 import com.example.data.model.TransactionType
-import com.example.ui.screens.AddTransactionScreen
+import com.example.ui.screens.AddEntryChooserSheet
+import com.example.ui.screens.AddExpenseScreen
+import com.example.ui.screens.AddIncomeScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NotificationsSheet
 import com.example.ui.screens.PlanningScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.TransferMoneyScreen
 import com.example.ui.theme.RupeeFlowTheme
 import com.example.ui.theme.RupeeFlowThemeTokens
 import com.example.viewmodel.RupeeFlowViewModel
@@ -101,8 +104,8 @@ fun RupeeFlowApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
-    var showingAddScreen by remember { mutableStateOf(false) }
-    var addInitialType by remember { mutableStateOf(TransactionType.EXPENSE.name) }
+    var activeEntryScreen by remember { mutableStateOf<TransactionType?>(null) }
+    var showingEntryChooser by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
     var showingSettings by remember { mutableStateOf(false) }
     var showingNotifications by remember { mutableStateOf(false) }
@@ -118,12 +121,19 @@ fun RupeeFlowApp(
     RupeeFlowTheme(darkTheme = state.settings.darkTheme) {
         val tokens = RupeeFlowThemeTokens.colors
 
-        val openAdd: (String, TransactionEntity?) -> Unit = { type, editing ->
-            addInitialType = type
+        val openEntry: (TransactionType, TransactionEntity?) -> Unit = { type, editing ->
             editingTransaction = editing
             showingSettings = false
-            showingAddScreen = true
+            showingEntryChooser = false
+            activeEntryScreen = type
         }
+
+        val openEntryByName: (String, TransactionEntity?) -> Unit = { typeName, editing ->
+            val resolved = TransactionType.entries.firstOrNull { it.name == typeName } ?: TransactionType.EXPENSE
+            openEntry(resolved, editing)
+        }
+
+        val isShowingFullModalScreen = activeEntryScreen != null || showingSettings
 
         BoxWithConstraints(
             modifier = Modifier
@@ -137,11 +147,11 @@ fun RupeeFlowApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    if (!isWideScreen && !showingAddScreen && !showingSettings) {
+                    if (!isWideScreen && !isShowingFullModalScreen) {
                         RupeeFlowBottomBar(
                             activeTab = activeTab,
                             onSelectTab = { activeTab = it },
-                            onCenterAdd = { openAdd(TransactionType.EXPENSE.name, null) }
+                            onCenterAdd = { showingEntryChooser = true }
                         )
                     }
                 }
@@ -151,12 +161,12 @@ fun RupeeFlowApp(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (isWideScreen && !showingAddScreen && !showingSettings) {
+                    if (isWideScreen && !isShowingFullModalScreen) {
                         NavigationRail(
                             containerColor = tokens.card,
                             header = {
                                 FloatingActionButton(
-                                    onClick = { openAdd(TransactionType.EXPENSE.name, null) },
+                                    onClick = { showingEntryChooser = true },
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shape = CircleShape,
@@ -202,21 +212,43 @@ fun RupeeFlowApp(
                                 .widthIn(max = 840.dp)
                         ) {
                             when {
-                                showingAddScreen -> {
-                                    AddTransactionScreen(
+                                activeEntryScreen == TransactionType.EXPENSE -> {
+                                    AddExpenseScreen(
                                         state = state,
                                         editingTransaction = editingTransaction,
-                                        initialType = addInitialType,
                                         onSave = { tx, recurring ->
                                             viewModel.saveTransaction(tx, recurring)
                                         },
                                         onAddCustomCategory = { viewModel.saveCategory(it) },
-                                        onOpenSettings = {
-                                            showingAddScreen = false
-                                            showingSettings = true
-                                        },
                                         onClose = {
-                                            showingAddScreen = false
+                                            activeEntryScreen = null
+                                            editingTransaction = null
+                                        }
+                                    )
+                                }
+
+                                activeEntryScreen == TransactionType.INCOME -> {
+                                    AddIncomeScreen(
+                                        state = state,
+                                        editingTransaction = editingTransaction,
+                                        onSave = { tx, recurring ->
+                                            viewModel.saveTransaction(tx, recurring)
+                                        },
+                                        onAddCustomCategory = { viewModel.saveCategory(it) },
+                                        onClose = {
+                                            activeEntryScreen = null
+                                            editingTransaction = null
+                                        }
+                                    )
+                                }
+
+                                activeEntryScreen == TransactionType.TRANSFER -> {
+                                    TransferMoneyScreen(
+                                        state = state,
+                                        editingTransaction = editingTransaction,
+                                        onSave = { tx -> viewModel.saveTransaction(tx, null) },
+                                        onClose = {
+                                            activeEntryScreen = null
                                             editingTransaction = null
                                         }
                                     )
@@ -254,8 +286,8 @@ fun RupeeFlowApp(
                                             onOpenReports = { activeTab = AppTab.REPORTS },
                                             onOpenLedger = { activeTab = AppTab.LEDGER },
                                             onOpenPlanning = { activeTab = AppTab.PLAN },
-                                            onOpenAddTransaction = { type -> openAdd(type, null) },
-                                            onEditTransaction = { tx -> openAdd(tx.type, tx) },
+                                            onOpenAddTransaction = { type -> openEntryByName(type, null) },
+                                            onEditTransaction = { tx -> openEntryByName(tx.type, tx) },
                                             onSelectDateFilter = { range, s, e ->
                                                 viewModel.setDashboardDateFilter(range, s, e)
                                             },
@@ -272,8 +304,8 @@ fun RupeeFlowApp(
                                                 state = state,
                                                 filteredTransactions = filtered,
                                                 onUpdateFilter = { viewModel.updateLedgerFilter(it) },
-                                                onAddTransaction = { type -> openAdd(type, null) },
-                                                onEditTransaction = { tx -> openAdd(tx.type, tx) },
+                                                onAddTransaction = { type -> openEntryByName(type, null) },
+                                                onEditTransaction = { tx -> openEntryByName(tx.type, tx) },
                                                 onDuplicateTransaction = { viewModel.duplicateTransaction(it) },
                                                 onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                                 onShowMessage = { viewModel.showStatus(it) }
@@ -284,7 +316,7 @@ fun RupeeFlowApp(
                                             state = state,
                                             onSaveAccount = { viewModel.saveAccount(it) },
                                             onDeleteAccount = { viewModel.deleteAccount(it) },
-                                            onOpenTransfer = { openAdd(TransactionType.TRANSFER.name, null) },
+                                            onOpenTransfer = { openEntry(TransactionType.TRANSFER, null) },
                                             onViewAccountHistory = { accountId ->
                                                 viewModel.updateLedgerFilter {
                                                     it.copy(
@@ -316,6 +348,15 @@ fun RupeeFlowApp(
                         }
                     }
                 }
+            }
+
+            if (showingEntryChooser) {
+                AddEntryChooserSheet(
+                    onAddExpense = { openEntry(TransactionType.EXPENSE, null) },
+                    onAddIncome = { openEntry(TransactionType.INCOME, null) },
+                    onTransferMoney = { openEntry(TransactionType.TRANSFER, null) },
+                    onDismiss = { showingEntryChooser = false }
+                )
             }
 
             if (showingNotifications) {
