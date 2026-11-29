@@ -31,7 +31,7 @@ jobs:
           fi
 
       - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.3.1
 
@@ -84,21 +84,21 @@ jobs:
           ls -lh dist/
 
       - name: Upload Hisab Khata-AI Debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Debug-APK
           path: dist/HisabKhataAI-debug.apk
           if-no-files-found: error
 
       - name: Upload Hisab Khata-AI Release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Release-APK
           path: dist/HisabKhataAI-release.apk
           if-no-files-found: error
 
       - name: Upload Hisab Khata-AI Release AAB (Play Store)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Release-AAB
           path: dist/HisabKhataAI-release.aab
