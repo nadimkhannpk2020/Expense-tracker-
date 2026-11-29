@@ -1,0 +1,6 @@
+{
+  "name": "RupeeFlow",
+  "description": "Professional personal finance and expense tracker with Indian currency formatting, multi-account ledger, budgets, recurring transactions, savings goals, voice and receipt OCR capture, interactive analytics, and local backup/export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

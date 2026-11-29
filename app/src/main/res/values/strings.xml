@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">RupeeFlow</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_ledger">Ledger</string>
+    <string name="nav_add">Add</string>
+    <string name="nav_plan">Plan</string>
+    <string name="nav_reports">Reports</string>
+    <string name="dashboard_total_spent_month">TOTAL SPENT THIS MONTH</string>
+    <string name="dashboard_todays_spend">Today\'s Spend</string>
+    <string name="dashboard_view_report">View Report</string>
+    <string name="dashboard_set_limit">Set Limit</string>
+    <string name="dashboard_category_breakdown">Category Breakdown</string>
+    <string name="dashboard_see_all">See All</string>
+    <string name="add_new_expense">Add New Expense</string>
+    <string name="add_new_income">Add New Income</string>
+    <string name="add_new_transfer">Account Transfer</string>
+    <string name="mode_manual">Manual</string>
+    <string name="mode_voice_ai">Voice AI</string>
+    <string name="mode_ai_scan">AI Scan</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_export">Export</string>
+    <string name="cd_brand_logo">RupeeFlow brand mark</string>
+    <string name="cd_theme_toggle">Toggle light or dark theme</string>
+    <string name="cd_notifications">Notifications and reminders</string>
+    <string name="cd_settings">Profile and settings</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_close">Close screen</string>
+</resources>
