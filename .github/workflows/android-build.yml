@@ -30,10 +30,10 @@ jobs:
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Set up Gradle 9.3.1
+      - name: Set up latest Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: 9.3.1
+          gradle-version: current
 
       - name: Prepare signing keystores (Debug & Release)
         shell: bash
