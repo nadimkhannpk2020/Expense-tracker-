@@ -767,8 +767,12 @@ fun PaymentModeChipsRow(
     onSelect: (PaymentMethod) -> Unit
 ) {
     val tokens = RupeeFlowThemeTokens.colors
+    val options = remember(selectedMethod) {
+        if (selectedMethod in PaymentMethod.standardOptions) PaymentMethod.standardOptions
+        else PaymentMethod.standardOptions + selectedMethod
+    }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(PaymentMethod.entries) { method ->
+        items(options) { method ->
             val selected = selectedMethod == method
             Surface(
                 modifier = Modifier
@@ -814,15 +818,19 @@ fun PaymentModeChipsRow(
 }
 
 /**
- * Clean Quick Action Chooser Sheet opened from the main Add (+) button.
- * Gives users 3 clear, separate entry destinations without cluttering forms.
+ * Clean Quick Transaction Menu opened from the large floating (+) button.
+ * Offers 6 clear actions: Expense, Income, and 4 Udhar Khata actions.
+ * Transfer Money is intentionally removed for simplicity.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddEntryChooserSheet(
     onAddExpense: () -> Unit,
     onAddIncome: () -> Unit,
-    onTransferMoney: () -> Unit,
+    onAddUdharLent: () -> Unit,
+    onAddUdharBorrowed: () -> Unit,
+    onRecordPaymentReceived: () -> Unit,
+    onRecordPaymentGiven: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val tokens = RupeeFlowThemeTokens.colors
@@ -830,57 +838,126 @@ fun AddEntryChooserSheet(
         onDismissRequest = onDismiss,
         containerColor = tokens.card
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "Quick Transaction",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            ChooserOptionRow(
-                icon = Icons.Filled.ArrowUpward,
-                iconBg = tokens.negativeSoft,
-                iconTint = tokens.negative,
-                title = "Add Expense",
-                subtitle = "Quick spend, smart category, Voice AI or Bill Scan",
-                testTag = "chooser_add_expense",
-                onClick = {
-                    onDismiss()
-                    onAddExpense()
+            item {
+                Column(modifier = Modifier.padding(bottom = 4.dp)) {
+                    Text(
+                        text = "Quick Transaction",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Choose what you want to record",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            )
+            }
 
-            ChooserOptionRow(
-                icon = Icons.Filled.ArrowDownward,
-                iconBg = tokens.mintChipBg,
-                iconTint = tokens.positive,
-                title = "Add Income",
-                subtitle = "Record salary, freelance, business or other income",
-                testTag = "chooser_add_income",
-                onClick = {
-                    onDismiss()
-                    onAddIncome()
-                }
-            )
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.ArrowUpward,
+                    iconBg = tokens.negativeSoft,
+                    iconTint = tokens.negative,
+                    title = "Add Expense",
+                    subtitle = "Record daily spending, bills, Voice AI or Receipt Scan",
+                    testTag = "chooser_add_expense",
+                    onClick = {
+                        onDismiss()
+                        onAddExpense()
+                    }
+                )
+            }
 
-            ChooserOptionRow(
-                icon = Icons.Filled.SwapHoriz,
-                iconBg = tokens.transferSoft,
-                iconTint = tokens.transfer,
-                title = "Transfer Money",
-                subtitle = "Move funds between accounts without affecting reports",
-                testTag = "chooser_transfer_money",
-                onClick = {
-                    onDismiss()
-                    onTransferMoney()
-                }
-            )
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.ArrowDownward,
+                    iconBg = tokens.mintChipBg,
+                    iconTint = tokens.positive,
+                    title = "Add Income",
+                    subtitle = "Record salary, business, freelance or other earnings",
+                    testTag = "chooser_add_income",
+                    onClick = {
+                        onDismiss()
+                        onAddIncome()
+                    }
+                )
+            }
+
+            item {
+                Text(
+                    text = "UDHAR KHATA (LEN-DEN)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                )
+            }
+
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.ArrowUpward,
+                    iconBg = tokens.mintSoftSurface,
+                    iconTint = tokens.positive,
+                    title = "Add Udhar / Lent Money",
+                    subtitle = "You gave money to someone (You will get it back)",
+                    testTag = "chooser_udhar_lent",
+                    onClick = {
+                        onDismiss()
+                        onAddUdharLent()
+                    }
+                )
+            }
+
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.ArrowDownward,
+                    iconBg = tokens.negativeSoft,
+                    iconTint = tokens.negative,
+                    title = "Add Borrowed Money",
+                    subtitle = "You took money from someone (You need to repay)",
+                    testTag = "chooser_udhar_borrowed",
+                    onClick = {
+                        onDismiss()
+                        onAddUdharBorrowed()
+                    }
+                )
+            }
+
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.Check,
+                    iconBg = tokens.mintChipBg,
+                    iconTint = tokens.positive,
+                    title = "Record Payment Received",
+                    subtitle = "Someone returned full or partial lent money",
+                    testTag = "chooser_payment_received",
+                    onClick = {
+                        onDismiss()
+                        onRecordPaymentReceived()
+                    }
+                )
+            }
+
+            item {
+                ChooserOptionRow(
+                    icon = Icons.Filled.Check,
+                    iconBg = tokens.warningSoft,
+                    iconTint = tokens.warning,
+                    title = "Record Payment Given",
+                    subtitle = "You repaid full or partial borrowed money",
+                    testTag = "chooser_payment_given",
+                    onClick = {
+                        onDismiss()
+                        onRecordPaymentGiven()
+                    }
+                )
+            }
         }
     }
 }
@@ -908,18 +985,18 @@ private fun ChooserOptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

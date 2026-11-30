@@ -36,14 +36,14 @@ data class TransactionEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val amount: Double,
-    val type: String, // EXPENSE, INCOME, TRANSFER
+    val type: String, // EXPENSE, INCOME
     val dateMillis: Long,
     val categoryId: Long? = null,
     val subcategory: String = "",
     val accountId: Long,
-    val toAccountId: Long? = null, // Non-null only for TRANSFER
+    val toAccountId: Long? = null,
     val paymentMethod: String = "UPI", // PaymentMethod.name
-    val source: String = "", // Income source or Merchant name
+    val source: String = "", // Income source / Payer or Merchant name
     val notes: String = "",
     val tags: String = "",
     val referenceNumber: String = "",
@@ -51,7 +51,7 @@ data class TransactionEntity(
     val receiptMimeType: String = "",
     val taxAmount: Double = 0.0,
     val recurringRuleId: Long? = null,
-    val recurringPeriodKey: String? = null, // e.g. "rule_12_2026-11" prevents duplicates
+    val recurringPeriodKey: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -77,9 +77,10 @@ data class RecurringRuleEntity(
     val subcategory: String = "",
     val accountId: Long,
     val paymentMethod: String = "UPI",
-    val frequency: String = "MONTHLY", // DAILY, WEEKLY, MONTHLY, QUARTERLY, YEARLY, CUSTOM_DAYS
+    val frequency: String = "MONTHLY", // DAILY, WEEKLY, MONTHLY, YEARLY, CUSTOM_DAYS
     val customIntervalDays: Int = 30,
     val nextDueDateMillis: Long,
+    val endDateMillis: Long? = null,
     val lastGeneratedDateMillis: Long? = null,
     val notes: String = "",
     val isActive: Boolean = true,
@@ -98,4 +99,73 @@ data class SavingsGoalEntity(
     val notes: String = "",
     val isCompleted: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
+)
+
+// ==================== UDHAR KHATA / FRIENDS ENTITIES ====================
+
+@Entity(tableName = "udhar_contacts")
+data class UdharContactEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phoneNumber: String = "",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "udhar_transactions")
+data class UdharTransactionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val contactId: Long,
+    val type: String, // LENT, BORROWED, PAYMENT_RECEIVED, PAYMENT_GIVEN
+    val amount: Double,
+    val dateMillis: Long = System.currentTimeMillis(),
+    val notes: String = "",
+    val paymentMethod: String = "CASH",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+// ==================== GROUP EXPENSE MANAGEMENT ENTITIES ====================
+
+@Entity(tableName = "expense_groups")
+data class ExpenseGroupEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val iconName: String = "Groups",
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "group_members")
+data class GroupMemberEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val groupId: Long,
+    val contactId: Long? = null,
+    val name: String,
+    val phoneNumber: String = "",
+    val isCurrentUser: Boolean = false
+)
+
+@Entity(tableName = "group_expenses")
+data class GroupExpenseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val groupId: Long,
+    val title: String,
+    val amount: Double,
+    val paidByMemberId: Long,
+    val categoryName: String = "General",
+    val dateMillis: Long = System.currentTimeMillis(),
+    val splitMethod: String = "EQUAL", // EQUAL, CUSTOM, PERCENTAGE
+    val receiptUri: String = "",
+    val notes: String = "",
+    val isSettlement: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "group_expense_splits")
+data class GroupExpenseSplitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val expenseId: Long,
+    val memberId: Long,
+    val shareAmount: Double,
+    val percentage: Double = 0.0
 )

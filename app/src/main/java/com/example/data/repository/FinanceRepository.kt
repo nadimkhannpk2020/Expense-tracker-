@@ -4,15 +4,22 @@ import androidx.room.withTransaction
 import com.example.data.local.AccountEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
+import com.example.data.local.ExpenseGroupEntity
+import com.example.data.local.GroupExpenseEntity
+import com.example.data.local.GroupExpenseSplitEntity
+import com.example.data.local.GroupMemberEntity
 import com.example.data.local.RecurringRuleEntity
 import com.example.data.local.RupeeFlowDatabase
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.local.UdharContactEntity
+import com.example.data.local.UdharTransactionEntity
 import com.example.data.model.CurrencyOption
 import com.example.data.model.DateFormatOption
 import com.example.data.model.FinancialYearStart
 import com.example.data.model.RecurrenceFrequency
 import com.example.data.model.TransactionType
+import com.example.data.model.UdharTransactionType
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.preferences.UserSettings
 import com.example.util.DateUtils
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import kotlin.math.abs
 
 class FinanceRepository(
     private val db: RupeeFlowDatabase,
@@ -32,6 +40,12 @@ class FinanceRepository(
     val budgetsFlow: Flow<List<BudgetEntity>> = db.budgetDao().observeAll()
     val recurringRulesFlow: Flow<List<RecurringRuleEntity>> = db.recurringRuleDao().observeAll()
     val savingsGoalsFlow: Flow<List<SavingsGoalEntity>> = db.savingsGoalDao().observeAll()
+    val udharContactsFlow: Flow<List<UdharContactEntity>> = db.udharContactDao().observeAll()
+    val udharTransactionsFlow: Flow<List<UdharTransactionEntity>> = db.udharTransactionDao().observeAll()
+    val expenseGroupsFlow: Flow<List<ExpenseGroupEntity>> = db.expenseGroupDao().observeAll()
+    val groupMembersFlow: Flow<List<GroupMemberEntity>> = db.groupMemberDao().observeAll()
+    val groupExpensesFlow: Flow<List<GroupExpenseEntity>> = db.groupExpenseDao().observeAll()
+    val groupExpenseSplitsFlow: Flow<List<GroupExpenseSplitEntity>> = db.groupExpenseSplitDao().observeAll()
     val settingsFlow: Flow<UserSettings> = settingsDataStore.settingsFlow
 
     suspend fun ensureDefaultsSeeded() {
@@ -48,11 +62,6 @@ class FinanceRepository(
     // --- Transactions ---
     suspend fun saveTransaction(tx: TransactionEntity): Long {
         require(tx.amount > 0.0) { "Transaction amount must be greater than zero." }
-        if (tx.type == TransactionType.TRANSFER.name) {
-            require(tx.toAccountId != null && tx.toAccountId != tx.accountId) {
-                "Transfer requires two distinct accounts."
-            }
-        }
         return if (tx.id == 0L) {
             db.transactionDao().insert(tx)
         } else {
@@ -134,10 +143,6 @@ class FinanceRepository(
 
     suspend fun deleteRecurringRule(id: Long) = db.recurringRuleDao().deleteById(id)
 
-    /**
-     * Generates due recurring transactions up to [nowMillis] without ever duplicating a period.
-     * Returns count of newly generated transactions.
-     */
     suspend fun processDueRecurringRules(nowMillis: Long = System.currentTimeMillis()): Int {
         var generatedCount = 0
         val endOfToday = DateUtils.endOfDay(nowMillis)
@@ -146,8 +151,14 @@ class FinanceRepository(
             for (rule in rules) {
                 var due = rule.nextDueDateMillis
                 var updatedLastGen = rule.lastGeneratedDateMillis
+                var active = rule.isActive
+                val ruleEnd = rule.endDateMillis?.let { DateUtils.endOfDay(it) }
                 var safetyGuard = 0
                 while (due <= endOfToday && safetyGuard < 36) {
+                    if (ruleEnd != null && due > ruleEnd) {
+                        active = false
+                        break
+                    }
                     val periodKey = "rule_${rule.id}_${DateUtils.formatDayKey(due)}"
                     val existing = db.transactionDao().countByRecurringKey(rule.id, periodKey)
                     if (existing == 0) {
@@ -170,13 +181,17 @@ class FinanceRepository(
                         updatedLastGen = due
                     }
                     due = advanceRecurrenceDate(due, rule.frequency, rule.customIntervalDays)
+                    if (ruleEnd != null && due > ruleEnd) {
+                        active = false
+                    }
                     safetyGuard++
                 }
-                if (due != rule.nextDueDateMillis || updatedLastGen != rule.lastGeneratedDateMillis) {
+                if (due != rule.nextDueDateMillis || updatedLastGen != rule.lastGeneratedDateMillis || active != rule.isActive) {
                     db.recurringRuleDao().update(
                         rule.copy(
                             nextDueDateMillis = due,
-                            lastGeneratedDateMillis = updatedLastGen
+                            lastGeneratedDateMillis = updatedLastGen,
+                            isActive = active
                         )
                     )
                 }
@@ -209,10 +224,13 @@ class FinanceRepository(
                 created = true
             }
             val nextDue = advanceRecurrenceDate(due, rule.frequency, rule.customIntervalDays)
+            val ruleEnd = rule.endDateMillis?.let { DateUtils.endOfDay(it) }
+            val stillActive = rule.isActive && (ruleEnd == null || nextDue <= ruleEnd)
             db.recurringRuleDao().update(
                 rule.copy(
                     nextDueDateMillis = nextDue,
-                    lastGeneratedDateMillis = due
+                    lastGeneratedDateMillis = due,
+                    isActive = stillActive
                 )
             )
         }
@@ -225,7 +243,6 @@ class FinanceRepository(
             RecurrenceFrequency.DAILY -> cal.add(Calendar.DAY_OF_YEAR, 1)
             RecurrenceFrequency.WEEKLY -> cal.add(Calendar.WEEK_OF_YEAR, 1)
             RecurrenceFrequency.MONTHLY -> cal.add(Calendar.MONTH, 1)
-            RecurrenceFrequency.QUARTERLY -> cal.add(Calendar.MONTH, 3)
             RecurrenceFrequency.YEARLY -> cal.add(Calendar.YEAR, 1)
             RecurrenceFrequency.CUSTOM_DAYS -> cal.add(Calendar.DAY_OF_YEAR, customDays.coerceAtLeast(1))
         }
@@ -259,6 +276,133 @@ class FinanceRepository(
 
     suspend fun deleteSavingsGoal(id: Long) = db.savingsGoalDao().deleteById(id)
 
+    // ==================== UDHAR KHATA / FRIENDS ====================
+
+    suspend fun saveUdharContact(contact: UdharContactEntity): Long {
+        require(contact.name.isNotBlank()) { "Contact name cannot be blank." }
+        return if (contact.id == 0L) {
+            db.udharContactDao().insert(contact)
+        } else {
+            db.udharContactDao().update(contact)
+            contact.id
+        }
+    }
+
+    suspend fun deleteUdharContact(contactId: Long) {
+        db.withTransaction {
+            db.udharTransactionDao().deleteByContactId(contactId)
+            db.udharContactDao().deleteById(contactId)
+        }
+    }
+
+    suspend fun saveUdharTransaction(tx: UdharTransactionEntity): Long {
+        require(tx.amount > 0.0) { "Amount must be greater than zero." }
+        require(tx.contactId > 0L) { "Please select a person." }
+        return if (tx.id == 0L) {
+            db.udharTransactionDao().insert(tx)
+        } else {
+            db.udharTransactionDao().update(tx)
+            tx.id
+        }
+    }
+
+    suspend fun deleteUdharTransaction(txId: Long) = db.udharTransactionDao().deleteById(txId)
+
+    suspend fun settleUdharContactBalance(contactId: Long, currentNetBalance: Double) {
+        if (abs(currentNetBalance) <= 0.005) return
+        val settlementType = if (currentNetBalance > 0) {
+            UdharTransactionType.PAYMENT_RECEIVED.name
+        } else {
+            UdharTransactionType.PAYMENT_GIVEN.name
+        }
+        db.udharTransactionDao().insert(
+            UdharTransactionEntity(
+                contactId = contactId,
+                type = settlementType,
+                amount = abs(currentNetBalance),
+                dateMillis = System.currentTimeMillis(),
+                notes = "Full balance settled",
+                paymentMethod = "CASH"
+            )
+        )
+    }
+
+    // ==================== GROUP EXPENSE MANAGEMENT ====================
+
+    suspend fun saveGroupWithMembers(
+        group: ExpenseGroupEntity,
+        members: List<GroupMemberEntity>
+    ): Long {
+        require(group.name.isNotBlank()) { "Group name cannot be blank." }
+        return db.withTransaction {
+            val groupId = if (group.id == 0L) {
+                db.expenseGroupDao().insert(group)
+            } else {
+                db.expenseGroupDao().update(group)
+                group.id
+            }
+            if (group.id == 0L) {
+                val normalized = members.ifEmpty {
+                    listOf(GroupMemberEntity(groupId = groupId, name = "You", isCurrentUser = true))
+                }.map { it.copy(id = 0L, groupId = groupId) }
+                db.groupMemberDao().insertAll(normalized)
+            } else if (members.isNotEmpty()) {
+                val existing = db.groupMemberDao().getAll().filter { it.groupId == groupId }
+                val existingNames = existing.map { it.name.lowercase() }.toSet()
+                val toAdd = members.filter { it.id == 0L && it.name.lowercase() !in existingNames }
+                    .map { it.copy(groupId = groupId) }
+                if (toAdd.isNotEmpty()) {
+                    db.groupMemberDao().insertAll(toAdd)
+                }
+            }
+            groupId
+        }
+    }
+
+    suspend fun addGroupMember(member: GroupMemberEntity): Long {
+        require(member.name.isNotBlank()) { "Member name cannot be blank." }
+        return db.groupMemberDao().insert(member)
+    }
+
+    suspend fun deleteGroupMember(memberId: Long) = db.groupMemberDao().deleteById(memberId)
+
+    suspend fun deleteGroup(groupId: Long) {
+        db.withTransaction {
+            db.groupExpenseSplitDao().deleteByGroupId(groupId)
+            db.groupExpenseDao().deleteByGroupId(groupId)
+            db.groupMemberDao().deleteByGroupId(groupId)
+            db.expenseGroupDao().deleteById(groupId)
+        }
+    }
+
+    suspend fun saveGroupExpenseWithSplits(
+        expense: GroupExpenseEntity,
+        splits: List<GroupExpenseSplitEntity>
+    ): Long {
+        require(expense.amount > 0.0) { "Expense amount must be greater than zero." }
+        require(splits.isNotEmpty()) { "Select at least one member to split with." }
+        return db.withTransaction {
+            val expenseId = if (expense.id == 0L) {
+                db.groupExpenseDao().insert(expense)
+            } else {
+                db.groupExpenseDao().update(expense)
+                db.groupExpenseSplitDao().deleteByExpenseId(expense.id)
+                expense.id
+            }
+            db.groupExpenseSplitDao().insertAll(
+                splits.map { it.copy(id = 0L, expenseId = expenseId) }
+            )
+            expenseId
+        }
+    }
+
+    suspend fun deleteGroupExpense(expenseId: Long) {
+        db.withTransaction {
+            db.groupExpenseSplitDao().deleteByExpenseId(expenseId)
+            db.groupExpenseDao().deleteById(expenseId)
+        }
+    }
+
     // --- Settings ---
     suspend fun updateProfile(name: String, email: String, appTitle: String) =
         settingsDataStore.updateProfile(name, email, appTitle)
@@ -269,7 +413,7 @@ class FinanceRepository(
     suspend fun setDarkTheme(dark: Boolean) = settingsDataStore.setDarkTheme(dark)
     suspend fun setDailyCapOverride(cap: Double) = settingsDataStore.setDailyCapOverride(cap)
 
-    // --- Full JSON Backup & Restore ---
+    // --- Full JSON Backup & Restore (Schema v2: Includes Udhar & Groups) ---
     suspend fun exportFullBackupJson(): String {
         val accounts = db.accountDao().getAll()
         val categories = db.categoryDao().getAll()
@@ -277,12 +421,18 @@ class FinanceRepository(
         val budgets = db.budgetDao().getAll()
         val recurring = db.recurringRuleDao().getAll()
         val goals = db.savingsGoalDao().getAll()
+        val udharContacts = db.udharContactDao().getAll()
+        val udharTxs = db.udharTransactionDao().getAll()
+        val groups = db.expenseGroupDao().getAll()
+        val groupMembers = db.groupMemberDao().getAll()
+        val groupExpenses = db.groupExpenseDao().getAll()
+        val groupSplits = db.groupExpenseSplitDao().getAll()
         val settings = settingsDataStore.settingsFlow.first()
 
         val root = JSONObject().apply {
             put("app", "Hisab Khata-AI")
             put("developer", "Hamiflab")
-            put("schemaVersion", 1)
+            put("schemaVersion", 2)
             put("exportedAt", System.currentTimeMillis())
 
             put("settings", JSONObject().apply {
@@ -381,6 +531,7 @@ class FinanceRepository(
                         put("frequency", r.frequency)
                         put("customIntervalDays", r.customIntervalDays)
                         put("nextDueDateMillis", r.nextDueDateMillis)
+                        if (r.endDateMillis != null) put("endDateMillis", r.endDateMillis)
                         if (r.lastGeneratedDateMillis != null) put("lastGeneratedDateMillis", r.lastGeneratedDateMillis)
                         put("notes", r.notes)
                         put("isActive", r.isActive)
@@ -402,6 +553,89 @@ class FinanceRepository(
                         put("notes", g.notes)
                         put("isCompleted", g.isCompleted)
                         put("createdAt", g.createdAt)
+                    })
+                }
+            })
+
+            put("udharContacts", JSONArray().apply {
+                udharContacts.forEach { c ->
+                    put(JSONObject().apply {
+                        put("id", c.id)
+                        put("name", c.name)
+                        put("phoneNumber", c.phoneNumber)
+                        put("notes", c.notes)
+                        put("createdAt", c.createdAt)
+                    })
+                }
+            })
+
+            put("udharTransactions", JSONArray().apply {
+                udharTxs.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id)
+                        put("contactId", t.contactId)
+                        put("type", t.type)
+                        put("amount", t.amount)
+                        put("dateMillis", t.dateMillis)
+                        put("notes", t.notes)
+                        put("paymentMethod", t.paymentMethod)
+                        put("createdAt", t.createdAt)
+                    })
+                }
+            })
+
+            put("expenseGroups", JSONArray().apply {
+                groups.forEach { g ->
+                    put(JSONObject().apply {
+                        put("id", g.id)
+                        put("name", g.name)
+                        put("iconName", g.iconName)
+                        put("description", g.description)
+                        put("createdAt", g.createdAt)
+                    })
+                }
+            })
+
+            put("groupMembers", JSONArray().apply {
+                groupMembers.forEach { m ->
+                    put(JSONObject().apply {
+                        put("id", m.id)
+                        put("groupId", m.groupId)
+                        if (m.contactId != null) put("contactId", m.contactId)
+                        put("name", m.name)
+                        put("phoneNumber", m.phoneNumber)
+                        put("isCurrentUser", m.isCurrentUser)
+                    })
+                }
+            })
+
+            put("groupExpenses", JSONArray().apply {
+                groupExpenses.forEach { e ->
+                    put(JSONObject().apply {
+                        put("id", e.id)
+                        put("groupId", e.groupId)
+                        put("title", e.title)
+                        put("amount", e.amount)
+                        put("paidByMemberId", e.paidByMemberId)
+                        put("categoryName", e.categoryName)
+                        put("dateMillis", e.dateMillis)
+                        put("splitMethod", e.splitMethod)
+                        put("receiptUri", e.receiptUri)
+                        put("notes", e.notes)
+                        put("isSettlement", e.isSettlement)
+                        put("createdAt", e.createdAt)
+                    })
+                }
+            })
+
+            put("groupExpenseSplits", JSONArray().apply {
+                groupSplits.forEach { s ->
+                    put(JSONObject().apply {
+                        put("id", s.id)
+                        put("expenseId", s.expenseId)
+                        put("memberId", s.memberId)
+                        put("shareAmount", s.shareAmount)
+                        put("percentage", s.percentage)
                     })
                 }
             })
@@ -511,6 +745,7 @@ class FinanceRepository(
                     frequency = o.optString("frequency", "MONTHLY"),
                     customIntervalDays = o.optInt("customIntervalDays", 30),
                     nextDueDateMillis = o.getLong("nextDueDateMillis"),
+                    endDateMillis = if (o.has("endDateMillis") && !o.isNull("endDateMillis")) o.getLong("endDateMillis") else null,
                     lastGeneratedDateMillis = if (o.has("lastGeneratedDateMillis") && !o.isNull("lastGeneratedDateMillis")) o.getLong("lastGeneratedDateMillis") else null,
                     notes = o.optString("notes", ""),
                     isActive = o.optBoolean("isActive", true),
@@ -538,7 +773,108 @@ class FinanceRepository(
             }
         }
 
+        val udharContacts = mutableListOf<UdharContactEntity>()
+        root.optJSONArray("udharContacts")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                udharContacts += UdharContactEntity(
+                    id = o.getLong("id"),
+                    name = o.getString("name"),
+                    phoneNumber = o.optString("phoneNumber", ""),
+                    notes = o.optString("notes", ""),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val udharTxs = mutableListOf<UdharTransactionEntity>()
+        root.optJSONArray("udharTransactions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                udharTxs += UdharTransactionEntity(
+                    id = o.getLong("id"),
+                    contactId = o.getLong("contactId"),
+                    type = o.getString("type"),
+                    amount = o.getDouble("amount"),
+                    dateMillis = o.getLong("dateMillis"),
+                    notes = o.optString("notes", ""),
+                    paymentMethod = o.optString("paymentMethod", "CASH"),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val groups = mutableListOf<ExpenseGroupEntity>()
+        root.optJSONArray("expenseGroups")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                groups += ExpenseGroupEntity(
+                    id = o.getLong("id"),
+                    name = o.getString("name"),
+                    iconName = o.optString("iconName", "Groups"),
+                    description = o.optString("description", ""),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val groupMembers = mutableListOf<GroupMemberEntity>()
+        root.optJSONArray("groupMembers")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                groupMembers += GroupMemberEntity(
+                    id = o.getLong("id"),
+                    groupId = o.getLong("groupId"),
+                    contactId = if (o.has("contactId") && !o.isNull("contactId")) o.getLong("contactId") else null,
+                    name = o.getString("name"),
+                    phoneNumber = o.optString("phoneNumber", ""),
+                    isCurrentUser = o.optBoolean("isCurrentUser", false)
+                )
+            }
+        }
+
+        val groupExpenses = mutableListOf<GroupExpenseEntity>()
+        root.optJSONArray("groupExpenses")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                groupExpenses += GroupExpenseEntity(
+                    id = o.getLong("id"),
+                    groupId = o.getLong("groupId"),
+                    title = o.getString("title"),
+                    amount = o.getDouble("amount"),
+                    paidByMemberId = o.getLong("paidByMemberId"),
+                    categoryName = o.optString("categoryName", "General"),
+                    dateMillis = o.getLong("dateMillis"),
+                    splitMethod = o.optString("splitMethod", "EQUAL"),
+                    receiptUri = o.optString("receiptUri", ""),
+                    notes = o.optString("notes", ""),
+                    isSettlement = o.optBoolean("isSettlement", false),
+                    createdAt = o.optLong("createdAt", System.currentTimeMillis())
+                )
+            }
+        }
+
+        val groupSplits = mutableListOf<GroupExpenseSplitEntity>()
+        root.optJSONArray("groupExpenseSplits")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                groupSplits += GroupExpenseSplitEntity(
+                    id = o.getLong("id"),
+                    expenseId = o.getLong("expenseId"),
+                    memberId = o.getLong("memberId"),
+                    shareAmount = o.getDouble("shareAmount"),
+                    percentage = o.optDouble("percentage", 0.0)
+                )
+            }
+        }
+
         db.withTransaction {
+            db.groupExpenseSplitDao().deleteAll()
+            db.groupExpenseDao().deleteAll()
+            db.groupMemberDao().deleteAll()
+            db.expenseGroupDao().deleteAll()
+            db.udharTransactionDao().deleteAll()
+            db.udharContactDao().deleteAll()
             db.transactionDao().deleteAll()
             db.budgetDao().deleteAll()
             db.recurringRuleDao().deleteAll()
@@ -552,6 +888,12 @@ class FinanceRepository(
             if (budgets.isNotEmpty()) db.budgetDao().insertAll(budgets)
             if (recurring.isNotEmpty()) db.recurringRuleDao().insertAll(recurring)
             if (goals.isNotEmpty()) db.savingsGoalDao().insertAll(goals)
+            if (udharContacts.isNotEmpty()) db.udharContactDao().insertAll(udharContacts)
+            if (udharTxs.isNotEmpty()) db.udharTransactionDao().insertAll(udharTxs)
+            if (groups.isNotEmpty()) db.expenseGroupDao().insertAll(groups)
+            if (groupMembers.isNotEmpty()) db.groupMemberDao().insertAll(groupMembers)
+            if (groupExpenses.isNotEmpty()) db.groupExpenseDao().insertAll(groupExpenses)
+            if (groupSplits.isNotEmpty()) db.groupExpenseSplitDao().insertAll(groupSplits)
         }
 
         root.optJSONObject("settings")?.let { s ->
@@ -569,11 +911,17 @@ class FinanceRepository(
             )
         }
 
-        transactions.size
+        transactions.size + udharTxs.size + groupExpenses.size
     }
 
     suspend fun resetAllData() {
         db.withTransaction {
+            db.groupExpenseSplitDao().deleteAll()
+            db.groupExpenseDao().deleteAll()
+            db.groupMemberDao().deleteAll()
+            db.expenseGroupDao().deleteAll()
+            db.udharTransactionDao().deleteAll()
+            db.udharContactDao().deleteAll()
             db.transactionDao().deleteAll()
             db.budgetDao().deleteAll()
             db.recurringRuleDao().deleteAll()

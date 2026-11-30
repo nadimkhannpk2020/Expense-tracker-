@@ -159,3 +159,153 @@ interface SavingsGoalDao {
     @Query("DELETE FROM savings_goals")
     suspend fun deleteAll()
 }
+
+@Dao
+interface UdharContactDao {
+    @Query("SELECT * FROM udhar_contacts ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<UdharContactEntity>>
+
+    @Query("SELECT * FROM udhar_contacts ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getAll(): List<UdharContactEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(contact: UdharContactEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(contacts: List<UdharContactEntity>)
+
+    @Update
+    suspend fun update(contact: UdharContactEntity)
+
+    @Query("DELETE FROM udhar_contacts WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM udhar_contacts")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface UdharTransactionDao {
+    @Query("SELECT * FROM udhar_transactions ORDER BY dateMillis DESC, id DESC")
+    fun observeAll(): Flow<List<UdharTransactionEntity>>
+
+    @Query("SELECT * FROM udhar_transactions ORDER BY dateMillis DESC, id DESC")
+    suspend fun getAll(): List<UdharTransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(tx: UdharTransactionEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(txs: List<UdharTransactionEntity>)
+
+    @Update
+    suspend fun update(tx: UdharTransactionEntity)
+
+    @Query("DELETE FROM udhar_transactions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM udhar_transactions WHERE contactId = :contactId")
+    suspend fun deleteByContactId(contactId: Long)
+
+    @Query("DELETE FROM udhar_transactions")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface ExpenseGroupDao {
+    @Query("SELECT * FROM expense_groups ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<ExpenseGroupEntity>>
+
+    @Query("SELECT * FROM expense_groups ORDER BY createdAt DESC")
+    suspend fun getAll(): List<ExpenseGroupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(group: ExpenseGroupEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(groups: List<ExpenseGroupEntity>)
+
+    @Update
+    suspend fun update(group: ExpenseGroupEntity)
+
+    @Query("DELETE FROM expense_groups WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM expense_groups")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface GroupMemberDao {
+    @Query("SELECT * FROM group_members ORDER BY isCurrentUser DESC, name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<GroupMemberEntity>>
+
+    @Query("SELECT * FROM group_members ORDER BY id ASC")
+    suspend fun getAll(): List<GroupMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(member: GroupMemberEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(members: List<GroupMemberEntity>)
+
+    @Update
+    suspend fun update(member: GroupMemberEntity)
+
+    @Query("DELETE FROM group_members WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId")
+    suspend fun deleteByGroupId(groupId: Long)
+
+    @Query("DELETE FROM group_members")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface GroupExpenseDao {
+    @Query("SELECT * FROM group_expenses ORDER BY dateMillis DESC, id DESC")
+    fun observeAll(): Flow<List<GroupExpenseEntity>>
+
+    @Query("SELECT * FROM group_expenses ORDER BY dateMillis DESC, id DESC")
+    suspend fun getAll(): List<GroupExpenseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(expense: GroupExpenseEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(expenses: List<GroupExpenseEntity>)
+
+    @Update
+    suspend fun update(expense: GroupExpenseEntity)
+
+    @Query("DELETE FROM group_expenses WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM group_expenses WHERE groupId = :groupId")
+    suspend fun deleteByGroupId(groupId: Long)
+
+    @Query("DELETE FROM group_expenses")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface GroupExpenseSplitDao {
+    @Query("SELECT * FROM group_expense_splits ORDER BY id ASC")
+    fun observeAll(): Flow<List<GroupExpenseSplitEntity>>
+
+    @Query("SELECT * FROM group_expense_splits ORDER BY id ASC")
+    suspend fun getAll(): List<GroupExpenseSplitEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(splits: List<GroupExpenseSplitEntity>)
+
+    @Query("DELETE FROM group_expense_splits WHERE expenseId = :expenseId")
+    suspend fun deleteByExpenseId(expenseId: Long)
+
+    @Query("DELETE FROM group_expense_splits WHERE expenseId IN (SELECT id FROM group_expenses WHERE groupId = :groupId)")
+    suspend fun deleteByGroupId(groupId: Long)
+
+    @Query("DELETE FROM group_expense_splits")
+    suspend fun deleteAll()
+}

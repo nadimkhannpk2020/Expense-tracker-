@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,16 +21,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -60,11 +64,10 @@ import com.example.data.model.DateFilterRange
 import com.example.data.model.PaymentMethod
 import com.example.data.model.SortOption
 import com.example.data.model.TransactionType
+import com.example.data.model.UdharTransactionType
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.RupeeFlowCard
-import com.example.ui.components.RupeeFlowSegmentedTabs
-import com.example.ui.components.SegmentTabItem
 import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.RupeeFlowThemeTokens
 import com.example.util.CurrencyFormatter
@@ -72,25 +75,45 @@ import com.example.util.DateUtils
 import com.example.util.ExportManager
 import com.example.viewmodel.LedgerFilterState
 import com.example.viewmodel.RupeeFlowUiState
+import java.util.Locale
 
 private const val PAGE_SIZE = 15
+
+private enum class LedgerRegisterTab(val id: String, val label: String) {
+    ALL("ALL", "All Transactions"),
+    EXPENSE("EXPENSE", "Expense Register"),
+    INCOME("INCOME", "Income Register"),
+    UDHAR("UDHAR", "Udhar Register"),
+    GROUPS("GROUPS", "Group Transactions"),
+    RECURRING("RECURRING", "Recurring")
+}
 
 @Composable
 fun TransactionsScreen(
     state: RupeeFlowUiState,
     filteredTransactions: List<TransactionEntity>,
+    onBack: () -> Unit,
     onUpdateFilter: ((LedgerFilterState) -> LedgerFilterState) -> Unit,
     onAddTransaction: (String) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDuplicateTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (Long) -> Unit,
+    onDeleteUdharTransaction: (Long) -> Unit,
+    onDeleteGroupExpense: (Long) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler { onBack() }
+
     val context = LocalContext.current
     val tokens = RupeeFlowThemeTokens.colors
     val currency = state.settings.currency
+    val datePattern = state.settings.dateFormat.pattern
     val filter = state.ledgerFilter
+
+    val activeTab = remember(filter.typeFilter) {
+        LedgerRegisterTab.entries.firstOrNull { it.id == (filter.typeFilter ?: "ALL") } ?: LedgerRegisterTab.ALL
+    }
 
     var currentPage by remember(filteredTransactions.size, filter) { mutableIntStateOf(0) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -98,6 +121,61 @@ fun TransactionsScreen(
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var showCustomDateDialog by remember { mutableStateOf(false) }
     var deletingTx by remember { mutableStateOf<TransactionEntity?>(null) }
+
+    val (rangeStart, rangeEnd) = remember(filter.dateRange, state.selectedReferenceMonthMillis, filter.customStartMillis, filter.customEndMillis, state.settings.financialYearStart) {
+        DateUtils.getDateRangeBounds(
+            filter = filter.dateRange,
+            referenceMillis = state.selectedReferenceMonthMillis,
+            customStart = filter.customStartMillis,
+            customEnd = filter.customEndMillis,
+            fyStart = state.settings.financialYearStart
+        )
+    }
+
+    val contactNameMap = remember(state.udharContacts) {
+        state.udharContacts.associate { it.contact.id to it.contact.name }
+    }
+
+    val filteredUdhar = remember(state.udharTransactions, rangeStart, rangeEnd, filter.searchQuery, filter.sortOption, contactNameMap) {
+        val q = filter.searchQuery.trim().lowercase(Locale.getDefault())
+        val base = state.udharTransactions.filter { tx ->
+            if (tx.dateMillis !in rangeStart..rangeEnd) return@filter false
+            if (q.isNotEmpty()) {
+                val cName = contactNameMap[tx.contactId].orEmpty().lowercase(Locale.getDefault())
+                val match = cName.contains(q) || tx.notes.lowercase(Locale.getDefault()).contains(q) || tx.type.lowercase(Locale.getDefault()).contains(q)
+                if (!match) return@filter false
+            }
+            true
+        }
+        when (filter.sortOption) {
+            SortOption.DATE_DESC -> base.sortedByDescending { it.dateMillis }
+            SortOption.DATE_ASC -> base.sortedBy { it.dateMillis }
+            SortOption.AMOUNT_DESC -> base.sortedByDescending { it.amount }
+            SortOption.AMOUNT_ASC -> base.sortedBy { it.amount }
+        }
+    }
+
+    val filteredGroupExpenses = remember(state.groups, rangeStart, rangeEnd, filter.searchQuery, filter.sortOption) {
+        val q = filter.searchQuery.trim().lowercase(Locale.getDefault())
+        val flat = state.groups.flatMap { gs ->
+            gs.expenses.map { item -> gs.group.name to item }
+        }.filter { (groupName, item) ->
+            if (item.expense.dateMillis !in rangeStart..rangeEnd) return@filter false
+            if (q.isNotEmpty()) {
+                val match = groupName.lowercase(Locale.getDefault()).contains(q) ||
+                    item.expense.title.lowercase(Locale.getDefault()).contains(q) ||
+                    item.paidByName.lowercase(Locale.getDefault()).contains(q)
+                if (!match) return@filter false
+            }
+            true
+        }
+        when (filter.sortOption) {
+            SortOption.DATE_DESC -> flat.sortedByDescending { it.second.expense.dateMillis }
+            SortOption.DATE_ASC -> flat.sortedBy { it.second.expense.dateMillis }
+            SortOption.AMOUNT_DESC -> flat.sortedByDescending { it.second.expense.amount }
+            SortOption.AMOUNT_ASC -> flat.sortedBy { it.second.expense.amount }
+        }
+    }
 
     val totalPages = ((filteredTransactions.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
     val safePage = currentPage.coerceIn(0, totalPages - 1)
@@ -116,27 +194,51 @@ fun TransactionsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + Export + Sort
+        // Header with Back, Sort & Export
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Transaction Register",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${filteredTransactions.size} matching entries",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onBack() }
+                            .testTag("ledger_back_button"),
+                        shape = CircleShape,
+                        color = tokens.pill
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Ledger",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        val countText = when (activeTab) {
+                            LedgerRegisterTab.UDHAR -> "${filteredUdhar.size} Udhar entries"
+                            LedgerRegisterTab.GROUPS -> "${filteredGroupExpenses.size} group entries"
+                            else -> "${filteredTransactions.size} matching entries"
+                        }
+                        Text(
+                            text = countText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,17 +253,14 @@ fun TransactionsScreen(
                             color = tokens.pill
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Sort, contentDescription = "Sort transactions", modifier = Modifier.size(20.dp))
+                                Icon(Icons.Filled.Sort, contentDescription = "Sort", modifier = Modifier.size(20.dp))
                             }
                         }
                         DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                             SortOption.entries.forEach { opt ->
                                 DropdownMenuItem(
                                     text = {
-                                        Text(
-                                            text = opt.label,
-                                            fontWeight = if (filter.sortOption == opt) FontWeight.Bold else FontWeight.Normal
-                                        )
+                                        Text(opt.label, fontWeight = if (filter.sortOption == opt) FontWeight.Bold else FontWeight.Normal)
                                     },
                                     onClick = {
                                         onUpdateFilter { it.copy(sortOption = opt) }
@@ -183,93 +282,156 @@ fun TransactionsScreen(
                             color = tokens.mintChipBg
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = "Export filtered records",
-                                    tint = tokens.positive,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.Filled.Download, contentDescription = "Export ledger", tint = tokens.positive, modifier = Modifier.size(20.dp))
                             }
                         }
                         DropdownMenu(expanded = showExportMenu, onDismissRequest = { showExportMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("Export Filtered CSV") },
+                                text = { Text("Export PDF") },
                                 onClick = {
                                     showExportMenu = false
-                                    val csv = ExportManager.generateCsvContent(
-                                        filteredTransactions,
-                                        state.categoryMap,
-                                        state.accountMap,
-                                        state.settings.dateFormat.pattern
-                                    )
-                                    val file = ExportManager.writeTextExportFile(
-                                        context,
-                                        "HisabKhataAI_Ledger_${System.currentTimeMillis()}.csv",
-                                        csv
-                                    )
-                                    ExportManager.shareFile(context, file, "text/csv", "Export CSV")
-                                    onShowMessage("CSV exported (${filteredTransactions.size} rows)")
+                                    val pdf = when (activeTab) {
+                                        LedgerRegisterTab.UDHAR -> ExportManager.generateSummaryTablePdf(
+                                            context = context,
+                                            reportTitle = "Udhar Register",
+                                            periodLabel = filter.dateRange.label,
+                                            kpis = listOf(
+                                                "Receivable" to CurrencyFormatter.format(state.udharSummary.totalOutstandingReceivable, currency),
+                                                "Payable" to CurrencyFormatter.format(state.udharSummary.totalOutstandingPayable, currency),
+                                                "Entries" to filteredUdhar.size.toString()
+                                            ),
+                                            headers = listOf("Date", "Contact", "Type", "Mode", "Amount"),
+                                            rows = filteredUdhar.map { tx ->
+                                                val ut = UdharTransactionType.entries.firstOrNull { it.name == tx.type }?.shortLabel ?: tx.type
+                                                listOf(
+                                                    DateUtils.formatDate(tx.dateMillis, datePattern),
+                                                    contactNameMap[tx.contactId] ?: "Contact",
+                                                    ut,
+                                                    tx.paymentMethod,
+                                                    CurrencyFormatter.format(tx.amount, currency)
+                                                )
+                                            },
+                                            datePattern = datePattern
+                                        )
+                                        LedgerRegisterTab.GROUPS -> ExportManager.generateSummaryTablePdf(
+                                            context = context,
+                                            reportTitle = "Group Transactions Register",
+                                            periodLabel = filter.dateRange.label,
+                                            kpis = listOf(
+                                                "Groups" to state.groups.size.toString(),
+                                                "Entries" to filteredGroupExpenses.size.toString(),
+                                                "Total" to CurrencyFormatter.format(filteredGroupExpenses.sumOf { it.second.expense.amount }, currency)
+                                            ),
+                                            headers = listOf("Date", "Group", "Title", "Paid By", "Amount"),
+                                            rows = filteredGroupExpenses.map { (gName, item) ->
+                                                listOf(
+                                                    DateUtils.formatDate(item.expense.dateMillis, datePattern),
+                                                    gName,
+                                                    item.expense.title,
+                                                    item.paidByName,
+                                                    CurrencyFormatter.format(item.expense.amount, currency)
+                                                )
+                                            },
+                                            datePattern = datePattern
+                                        )
+                                        else -> ExportManager.generatePdfReportFile(
+                                            context,
+                                            activeTab.label,
+                                            filter.dateRange.label,
+                                            filteredTransactions,
+                                            state.categoryMap,
+                                            state.accountMap,
+                                            currency,
+                                            datePattern
+                                        )
+                                    }
+                                    ExportManager.shareFile(context, pdf, "application/pdf", "Export Ledger PDF")
+                                    onShowMessage("Ledger PDF exported")
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Export Filtered Excel (.xls)") },
+                                text = { Text("Export Excel (.xls)") },
                                 onClick = {
                                     showExportMenu = false
-                                    val xml = ExportManager.generateExcelSpreadsheetXml(
-                                        "Transaction Register",
-                                        filteredTransactions,
-                                        state.categoryMap,
-                                        state.accountMap,
-                                        currency,
-                                        state.settings.dateFormat.pattern
-                                    )
-                                    val file = ExportManager.writeTextExportFile(
-                                        context,
-                                        "HisabKhataAI_Ledger_${System.currentTimeMillis()}.xls",
-                                        xml
-                                    )
-                                    ExportManager.shareFile(context, file, "application/vnd.ms-excel", "Export Excel")
-                                    onShowMessage("Excel workbook exported")
+                                    val xml = when (activeTab) {
+                                        LedgerRegisterTab.UDHAR -> ExportManager.generateGenericExcelXml(
+                                            sheetTitle = "Udhar Register",
+                                            kpis = listOf("Entries" to filteredUdhar.size.toString()),
+                                            headers = listOf("Date", "Contact", "Type", "Mode", "Amount", "Notes"),
+                                            rows = filteredUdhar.map { tx ->
+                                                listOf(
+                                                    DateUtils.formatDate(tx.dateMillis, datePattern),
+                                                    contactNameMap[tx.contactId] ?: "Contact",
+                                                    tx.type,
+                                                    tx.paymentMethod,
+                                                    tx.amount.toString(),
+                                                    tx.notes
+                                                )
+                                            },
+                                            datePattern = datePattern
+                                        )
+                                        LedgerRegisterTab.GROUPS -> ExportManager.generateGenericExcelXml(
+                                            sheetTitle = "Group Transactions",
+                                            kpis = listOf("Entries" to filteredGroupExpenses.size.toString()),
+                                            headers = listOf("Date", "Group", "Title", "Paid By", "Split", "Amount"),
+                                            rows = filteredGroupExpenses.map { (gName, item) ->
+                                                listOf(
+                                                    DateUtils.formatDate(item.expense.dateMillis, datePattern),
+                                                    gName,
+                                                    item.expense.title,
+                                                    item.paidByName,
+                                                    item.expense.splitMethod,
+                                                    item.expense.amount.toString()
+                                                )
+                                            },
+                                            datePattern = datePattern
+                                        )
+                                        else -> ExportManager.generateExcelSpreadsheetXml(
+                                            activeTab.label,
+                                            filteredTransactions,
+                                            state.categoryMap,
+                                            state.accountMap,
+                                            currency,
+                                            datePattern
+                                        )
+                                    }
+                                    val file = ExportManager.writeTextExportFile(context, "HisabKhataAI_Ledger_${System.currentTimeMillis()}.xls", xml)
+                                    ExportManager.shareFile(context, file, "application/vnd.ms-excel", "Export Ledger Excel")
+                                    onShowMessage("Ledger Excel exported")
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text("Export Filtered PDF") },
-                                onClick = {
-                                    showExportMenu = false
-                                    val pdf = ExportManager.generatePdfReportFile(
-                                        context,
-                                        "Transaction Register",
-                                        filter.dateRange.label,
-                                        filteredTransactions,
-                                        state.categoryMap,
-                                        state.accountMap,
-                                        currency,
-                                        state.settings.dateFormat.pattern
-                                    )
-                                    ExportManager.shareFile(context, pdf, "application/pdf", "Export PDF")
-                                    onShowMessage("Print-friendly PDF exported")
-                                }
-                            )
+                            if (activeTab != LedgerRegisterTab.UDHAR && activeTab != LedgerRegisterTab.GROUPS) {
+                                DropdownMenuItem(
+                                    text = { Text("Export CSV") },
+                                    onClick = {
+                                        showExportMenu = false
+                                        val csv = ExportManager.generateCsvContent(filteredTransactions, state.categoryMap, state.accountMap, datePattern)
+                                        val file = ExportManager.writeTextExportFile(context, "HisabKhataAI_Ledger_${System.currentTimeMillis()}.csv", csv)
+                                        ExportManager.shareFile(context, file, "text/csv", "Export CSV")
+                                        onShowMessage("CSV exported")
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Type Segmented Tabs (All | Expenses | Income | Transfers)
+        // 6 Register Filter Tabs (All | Expense | Income | Udhar | Groups | Recurring)
         item {
-            RupeeFlowSegmentedTabs(
-                items = listOf(
-                    SegmentTabItem("ALL", "All"),
-                    SegmentTabItem(TransactionType.EXPENSE.name, "Expense"),
-                    SegmentTabItem(TransactionType.INCOME.name, "Income"),
-                    SegmentTabItem(TransactionType.TRANSFER.name, "Transfer")
-                ),
-                selectedId = filter.typeFilter ?: "ALL",
-                onSelect = { id ->
-                    onUpdateFilter { it.copy(typeFilter = if (id == "ALL") null else id) }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(LedgerRegisterTab.entries) { tab ->
+                    FilterChip(
+                        selected = activeTab == tab,
+                        onClick = {
+                            onUpdateFilter { it.copy(typeFilter = if (tab == LedgerRegisterTab.ALL) null else tab.id) }
+                        },
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("ledger_tab_${tab.id.lowercase()}")
+                    )
                 }
-            )
+            }
         }
 
         // Search Bar + Advanced Filter Toggle
@@ -282,7 +444,7 @@ fun TransactionsScreen(
                 OutlinedTextField(
                     value = filter.searchQuery,
                     onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
-                    placeholder = { Text("Search name, amount, category, date...") },
+                    placeholder = { Text("Search name, amount, contact, group...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -290,27 +452,29 @@ fun TransactionsScreen(
                         .weight(1f)
                         .testTag("ledger_search_input")
                 )
-                Surface(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { showAdvancedFilters = !showAdvancedFilters }
-                        .testTag("ledger_filter_toggle"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (showAdvancedFilters) MaterialTheme.colorScheme.primary else tokens.card
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.FilterList,
-                            contentDescription = "Advanced filters",
-                            tint = if (showAdvancedFilters) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
+                if (activeTab != LedgerRegisterTab.UDHAR && activeTab != LedgerRegisterTab.GROUPS) {
+                    Surface(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showAdvancedFilters = !showAdvancedFilters }
+                            .testTag("ledger_filter_toggle"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (showAdvancedFilters) MaterialTheme.colorScheme.primary else tokens.card
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterList,
+                                contentDescription = "Advanced filters",
+                                tint = if (showAdvancedFilters) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Date View Chips (Daily / Weekly / Monthly / Last Month / Year / All Time / Custom)
+        // Date Chips
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(
@@ -327,11 +491,8 @@ fun TransactionsScreen(
                     FilterChip(
                         selected = filter.dateRange == range,
                         onClick = {
-                            if (range == DateFilterRange.CUSTOM) {
-                                showCustomDateDialog = true
-                            } else {
-                                onUpdateFilter { it.copy(dateRange = range) }
-                            }
+                            if (range == DateFilterRange.CUSTOM) showCustomDateDialog = true
+                            else onUpdateFilter { it.copy(dateRange = range) }
                         },
                         label = { Text(range.label) }
                     )
@@ -339,8 +500,8 @@ fun TransactionsScreen(
             }
         }
 
-        // Collapsible Advanced Filters (Category, Account, Payment Method)
-        if (showAdvancedFilters) {
+        // Advanced Filters for Standard Registers
+        if (showAdvancedFilters && activeTab != LedgerRegisterTab.UDHAR && activeTab != LedgerRegisterTab.GROUPS) {
             item {
                 RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, contentPadding = 14.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -351,61 +512,31 @@ fun TransactionsScreen(
                         ) {
                             Text("Advanced Filters", style = MaterialTheme.typography.titleSmall)
                             TextButton(onClick = {
-                                onUpdateFilter { LedgerFilterState(dateRange = DateFilterRange.THIS_MONTH) }
-                            }) { Text("Reset Filters") }
+                                onUpdateFilter { LedgerFilterState(dateRange = DateFilterRange.THIS_MONTH, typeFilter = it.typeFilter) }
+                            }) { Text("Reset") }
                         }
-
-                        Text("Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             item {
-                                FilterChip(
-                                    selected = filter.accountId == null,
-                                    onClick = { onUpdateFilter { it.copy(accountId = null) } },
-                                    label = { Text("All Accounts") }
-                                )
+                                FilterChip(selected = filter.accountId == null, onClick = { onUpdateFilter { it.copy(accountId = null) } }, label = { Text("All Accounts") })
                             }
                             items(state.accounts) { acc ->
-                                FilterChip(
-                                    selected = filter.accountId == acc.account.id,
-                                    onClick = { onUpdateFilter { it.copy(accountId = acc.account.id) } },
-                                    label = { Text(acc.account.name) }
-                                )
+                                FilterChip(selected = filter.accountId == acc.account.id, onClick = { onUpdateFilter { it.copy(accountId = acc.account.id) } }, label = { Text(acc.account.name) })
                             }
                         }
-
-                        Text("Category", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             item {
-                                FilterChip(
-                                    selected = filter.categoryId == null,
-                                    onClick = { onUpdateFilter { it.copy(categoryId = null) } },
-                                    label = { Text("All Categories") }
-                                )
+                                FilterChip(selected = filter.categoryId == null, onClick = { onUpdateFilter { it.copy(categoryId = null) } }, label = { Text("All Categories") })
                             }
                             items(state.categories) { cat ->
-                                FilterChip(
-                                    selected = filter.categoryId == cat.id,
-                                    onClick = { onUpdateFilter { it.copy(categoryId = cat.id) } },
-                                    label = { Text(cat.name) }
-                                )
+                                FilterChip(selected = filter.categoryId == cat.id, onClick = { onUpdateFilter { it.copy(categoryId = cat.id) } }, label = { Text(cat.name) })
                             }
                         }
-
-                        Text("Payment Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             item {
-                                FilterChip(
-                                    selected = filter.paymentMethod == null,
-                                    onClick = { onUpdateFilter { it.copy(paymentMethod = null) } },
-                                    label = { Text("All Modes") }
-                                )
+                                FilterChip(selected = filter.paymentMethod == null, onClick = { onUpdateFilter { it.copy(paymentMethod = null) } }, label = { Text("All Modes") })
                             }
-                            items(PaymentMethod.entries) { pm ->
-                                FilterChip(
-                                    selected = filter.paymentMethod == pm.name,
-                                    onClick = { onUpdateFilter { it.copy(paymentMethod = pm.name) } },
-                                    label = { Text(pm.shortLabel) }
-                                )
+                            items(PaymentMethod.standardOptions) { pm ->
+                                FilterChip(selected = filter.paymentMethod == pm.name, onClick = { onUpdateFilter { it.copy(paymentMethod = pm.name) } }, label = { Text(pm.shortLabel) })
                             }
                         }
                     }
@@ -413,92 +544,162 @@ fun TransactionsScreen(
             }
         }
 
-        // Filtered Summary Strip
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                RupeeFlowCard(
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 16.dp,
-                    contentPadding = 12.dp
-                ) {
-                    Text("Filtered Income", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        text = CurrencyFormatter.format(filteredIncome, currency),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.positive,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                RupeeFlowCard(
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 16.dp,
-                    contentPadding = 12.dp
-                ) {
-                    Text("Filtered Expense", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        text = CurrencyFormatter.format(filteredExpense, currency),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = tokens.negative,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Transaction List or Empty State
-        if (pagedItems.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Filled.ReceiptLong,
-                    title = "No matching transactions",
-                    subtitle = "Try adjusting your filters or record a new transaction to populate your register.",
-                    actionLabel = "Add Transaction",
-                    onAction = { onAddTransaction(filter.typeFilter ?: TransactionType.EXPENSE.name) }
-                )
-            }
-        } else {
-            items(pagedItems, key = { it.id }) { tx ->
-                LedgerRegisterItemCard(
-                    tx = tx,
-                    categoryName = tx.categoryId?.let { state.categoryMap[it]?.name }
-                        ?: if (tx.type == TransactionType.TRANSFER.name) "Account Transfer" else "Other",
-                    iconName = tx.categoryId?.let { state.categoryMap[it]?.iconName } ?: "Category",
-                    accountName = state.accountMap[tx.accountId]?.name ?: "Account",
-                    toAccountName = tx.toAccountId?.let { state.accountMap[it]?.name },
-                    currency = state.settings.currency,
-                    datePattern = state.settings.dateFormat.pattern,
-                    onEdit = { onEditTransaction(tx) },
-                    onDuplicate = { onDuplicateTransaction(tx) },
-                    onDelete = { deletingTx = tx }
-                )
-            }
-
-            // Pagination Bar
-            if (totalPages > 1) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { currentPage = (safePage - 1).coerceAtLeast(0) },
-                            enabled = safePage > 0
-                        ) { Text("Previous") }
-                        Text(
-                            text = "Page ${safePage + 1} of $totalPages",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Dynamic Body per Register
+        when (activeTab) {
+            LedgerRegisterTab.UDHAR -> {
+                if (filteredUdhar.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.People,
+                            title = "No Udhar entries in this period",
+                            subtitle = "Record lent money, borrowed money, or repayments from Len-Den or the (+) menu."
                         )
-                        OutlinedButton(
-                            onClick = { currentPage = (safePage + 1).coerceAtMost(totalPages - 1) },
-                            enabled = safePage < totalPages - 1
-                        ) { Text("Next") }
+                    }
+                } else {
+                    items(filteredUdhar, key = { "udhar_${it.id}" }) { tx ->
+                        val ut = UdharTransactionType.entries.firstOrNull { it.name == tx.type } ?: UdharTransactionType.LENT
+                        val cName = contactNameMap[tx.contactId] ?: "Contact"
+                        RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("$cName • ${ut.label}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        "${DateUtils.formatDate(tx.dateMillis, datePattern)} • ${tx.paymentMethod}" + if (tx.notes.isNotBlank()) " • ${tx.notes}" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        CurrencyFormatter.format(tx.amount, currency),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (ut == UdharTransactionType.LENT || ut == UdharTransactionType.PAYMENT_RECEIVED) tokens.positive else tokens.negative
+                                    )
+                                    IconButton(onClick = { onDeleteUdharTransaction(tx.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete Udhar entry", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            LedgerRegisterTab.GROUPS -> {
+                if (filteredGroupExpenses.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Groups,
+                            title = "No group transactions in this period",
+                            subtitle = "Add shared expenses inside any group to see them listed here."
+                        )
+                    }
+                } else {
+                    items(filteredGroupExpenses, key = { "grp_${it.second.expense.id}" }) { (groupName, item) ->
+                        val exp = item.expense
+                        RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${exp.title} ($groupName)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        "Paid by ${item.paidByName} • ${DateUtils.formatDate(exp.dateMillis, datePattern)} • ${exp.splitMethod}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        CurrencyFormatter.format(exp.amount, currency),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    IconButton(onClick = { onDeleteGroupExpense(exp.id) }, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "Delete group expense", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                // Summary Strip
+                item {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        RupeeFlowCard(modifier = Modifier.weight(1f), cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Text("Filtered Income", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                CurrencyFormatter.format(filteredIncome, currency),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.positive,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        RupeeFlowCard(modifier = Modifier.weight(1f), cornerRadius = 16.dp, contentPadding = 12.dp) {
+                            Text("Filtered Expense", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                CurrencyFormatter.format(filteredExpense, currency),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = tokens.negative,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (pagedItems.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = if (activeTab == LedgerRegisterTab.RECURRING) Icons.Filled.Repeat else Icons.Filled.ReceiptLong,
+                            title = "No matching transactions",
+                            subtitle = "Adjust your date filter or record a new transaction.",
+                            actionLabel = "Add Expense",
+                            onAction = { onAddTransaction(if (activeTab == LedgerRegisterTab.INCOME) TransactionType.INCOME.name else TransactionType.EXPENSE.name) }
+                        )
+                    }
+                } else {
+                    items(pagedItems, key = { it.id }) { tx ->
+                        LedgerRegisterItemCard(
+                            tx = tx,
+                            categoryName = tx.categoryId?.let { state.categoryMap[it]?.name } ?: "Other",
+                            iconName = tx.categoryId?.let { state.categoryMap[it]?.iconName } ?: "Category",
+                            accountName = state.accountMap[tx.accountId]?.name ?: "Account",
+                            currency = currency,
+                            datePattern = datePattern,
+                            onEdit = { onEditTransaction(tx) },
+                            onDuplicate = { onDuplicateTransaction(tx) },
+                            onDelete = { deletingTx = tx }
+                        )
+                    }
+
+                    if (totalPages > 1) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(onClick = { currentPage = (safePage - 1).coerceAtLeast(0) }, enabled = safePage > 0) {
+                                    Text("Previous")
+                                }
+                                Text("Page ${safePage + 1} of $totalPages", style = MaterialTheme.typography.labelLarge)
+                                OutlinedButton(onClick = { currentPage = (safePage + 1).coerceAtMost(totalPages - 1) }, enabled = safePage < totalPages - 1) {
+                                    Text("Next")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -508,7 +709,7 @@ fun TransactionsScreen(
     deletingTx?.let { tx ->
         ConfirmDeleteDialog(
             title = "Delete Transaction?",
-            message = "Delete \"${tx.title}\" (${CurrencyFormatter.format(tx.amount, currency)})? Account balances and budgets will recalculate automatically.",
+            message = "Delete \"${tx.title}\" (${CurrencyFormatter.format(tx.amount, currency)})? All totals will recalculate immediately.",
             onConfirm = {
                 onDeleteTransaction(tx.id)
                 deletingTx = null
@@ -521,11 +722,9 @@ fun TransactionsScreen(
         CustomDateRangeDialog(
             initialStart = filter.customStartMillis ?: DateUtils.startOfDay(System.currentTimeMillis()),
             initialEnd = filter.customEndMillis ?: DateUtils.endOfDay(System.currentTimeMillis()),
-            datePattern = state.settings.dateFormat.pattern,
+            datePattern = datePattern,
             onApply = { s, e ->
-                onUpdateFilter {
-                    it.copy(dateRange = DateFilterRange.CUSTOM, customStartMillis = s, customEndMillis = e)
-                }
+                onUpdateFilter { it.copy(dateRange = DateFilterRange.CUSTOM, customStartMillis = s, customEndMillis = e) }
                 showCustomDateDialog = false
             },
             onDismiss = { showCustomDateDialog = false }
@@ -539,7 +738,6 @@ private fun LedgerRegisterItemCard(
     categoryName: String,
     iconName: String,
     accountName: String,
-    toAccountName: String?,
     currency: com.example.data.model.CurrencyOption,
     datePattern: String,
     onEdit: () -> Unit,
@@ -548,17 +746,8 @@ private fun LedgerRegisterItemCard(
 ) {
     val tokens = RupeeFlowThemeTokens.colors
     val isIncome = tx.type == TransactionType.INCOME.name
-    val isTransfer = tx.type == TransactionType.TRANSFER.name
-    val amtColor = when {
-        isIncome -> tokens.positive
-        isTransfer -> tokens.transfer
-        else -> tokens.negative
-    }
-    val prefix = when {
-        isIncome -> "+"
-        isTransfer -> "⇄ "
-        else -> "-"
-    }
+    val amtColor = if (isIncome) tokens.positive else tokens.negative
+    val prefix = if (isIncome) "+" else "-"
 
     RupeeFlowCard(
         modifier = Modifier
@@ -576,13 +765,13 @@ private fun LedgerRegisterItemCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(if (isIncome) tokens.mintSoftSurface else if (isTransfer) tokens.transferSoft else tokens.pill),
+                    .background(if (isIncome) tokens.mintSoftSurface else tokens.pill),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isTransfer) Icons.Filled.SwapHoriz else categoryIconFor(iconName),
+                    imageVector = categoryIconFor(iconName),
                     contentDescription = categoryName,
-                    tint = if (isIncome) tokens.positive else if (isTransfer) tokens.transfer else MaterialTheme.colorScheme.primary,
+                    tint = if (isIncome) tokens.positive else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(21.dp)
                 )
             }
@@ -600,28 +789,18 @@ private fun LedgerRegisterItemCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (tx.receiptUri.isNotBlank()) {
-                        Icon(
-                            imageVector = Icons.Filled.AttachFile,
-                            contentDescription = "Has receipt attachment",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Icon(Icons.Filled.AttachFile, contentDescription = "Has attachment", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
                     }
                 }
                 Text(
-                    text = "#${tx.id} • ${DateUtils.formatDate(tx.dateMillis, datePattern)} • $categoryName" +
-                        if (tx.subcategory.isNotBlank()) " / ${tx.subcategory}" else "",
+                    text = "${DateUtils.formatDate(tx.dateMillis, datePattern)} • $categoryName",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (isTransfer && toAccountName != null) {
-                        "$accountName → $toAccountName • ${tx.paymentMethod}"
-                    } else {
-                        "$accountName • ${tx.paymentMethod}" + if (tx.notes.isNotBlank()) " • ${tx.notes}" else ""
-                    },
+                    text = "$accountName • ${tx.paymentMethod}" + if (tx.notes.isNotBlank()) " • ${tx.notes}" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.mutedText,
                     maxLines = 1,
@@ -643,12 +822,7 @@ private fun LedgerRegisterItemCard(
                         Icon(Icons.Filled.Edit, contentDescription = "Edit", modifier = Modifier.size(16.dp))
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Delete",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                     }
                 }
             }

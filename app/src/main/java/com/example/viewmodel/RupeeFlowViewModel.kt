@@ -6,10 +6,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AccountEntity
 import com.example.data.local.BudgetEntity
 import com.example.data.local.CategoryEntity
+import com.example.data.local.ExpenseGroupEntity
+import com.example.data.local.GroupExpenseEntity
+import com.example.data.local.GroupExpenseSplitEntity
+import com.example.data.local.GroupMemberEntity
 import com.example.data.local.RecurringRuleEntity
 import com.example.data.local.RupeeFlowDatabase
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.local.UdharContactEntity
+import com.example.data.local.UdharTransactionEntity
 import com.example.data.model.AccountType
 import com.example.data.model.BudgetPeriod
 import com.example.data.model.CurrencyOption
@@ -23,6 +29,7 @@ import com.example.data.preferences.UserSettings
 import com.example.data.repository.FinanceRepository
 import com.example.util.CurrencyFormatter
 import com.example.util.DateUtils
+import com.example.util.UdharAndGroupCalculator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +48,23 @@ private data class FilterControlState(
     val dashboardCustomEndMillis: Long? = null,
     val ledgerFilter: LedgerFilterState = LedgerFilterState(),
     val statusMessage: String? = null
+)
+
+private data class CoreDataBundle(
+    val accounts: List<AccountEntity>,
+    val categories: List<CategoryEntity>,
+    val transactions: List<TransactionEntity>,
+    val budgets: List<BudgetEntity>,
+    val recurring: List<RecurringRuleEntity>
+)
+
+private data class UdharAndGroupBundle(
+    val udharContacts: List<UdharContactEntity>,
+    val udharTransactions: List<UdharTransactionEntity>,
+    val groups: List<ExpenseGroupEntity>,
+    val groupMembers: List<GroupMemberEntity>,
+    val groupExpenses: List<GroupExpenseEntity>,
+    val groupSplits: List<GroupExpenseSplitEntity>
 )
 
 class RupeeFlowViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,13 +86,37 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         CoreDataBundle(accounts, categories, transactions, budgets, recurring)
     }
 
+    private val udharGroupPart1 = combine(
+        repository.udharContactsFlow,
+        repository.udharTransactionsFlow,
+        repository.expenseGroupsFlow
+    ) { contacts, txs, groups -> Triple(contacts, txs, groups) }
+
+    private val udharGroupPart2 = combine(
+        repository.groupMembersFlow,
+        repository.groupExpensesFlow,
+        repository.groupExpenseSplitsFlow
+    ) { members, expenses, splits -> Triple(members, expenses, splits) }
+
+    private val udharAndGroupFlow = combine(udharGroupPart1, udharGroupPart2) { p1, p2 ->
+        UdharAndGroupBundle(
+            udharContacts = p1.first,
+            udharTransactions = p1.second,
+            groups = p1.third,
+            groupMembers = p2.first,
+            groupExpenses = p2.second,
+            groupSplits = p2.third
+        )
+    }
+
     val uiState: StateFlow<RupeeFlowUiState> = combine(
         coreDataFlow,
+        udharAndGroupFlow,
         repository.savingsGoalsFlow,
         repository.settingsFlow,
         controls
-    ) { core, goals, settings, ctrl ->
-        buildUiState(core, goals, settings, ctrl)
+    ) { core, ug, goals, settings, ctrl ->
+        buildUiState(core, ug, goals, settings, ctrl)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -87,6 +135,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun buildUiState(
         core: CoreDataBundle,
+        ug: UdharAndGroupBundle,
         goals: List<SavingsGoalEntity>,
         settings: UserSettings,
         ctrl: FilterControlState
@@ -100,7 +149,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         val catMap = categories.associateBy { it.id }
         val accMap = accounts.associateBy { it.id }
 
-        // 1. Account Summaries (transfers adjust balances, never counted as income or expense)
+        // 1. Account Summaries
         val accountSummaries = accounts.map { acc ->
             var balance = acc.openingBalance
             var inc = 0.0
@@ -178,6 +227,9 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         val todaysExpenses = transactions
             .filter { it.type == TransactionType.EXPENSE.name && it.dateMillis in todayStart..todayEnd }
             .sumOf { it.amount }
+        val todaysIncome = transactions
+            .filter { it.type == TransactionType.INCOME.name && it.dateMillis in todayStart..todayEnd }
+            .sumOf { it.amount }
 
         val calYesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
         val (yStart, yEnd) = DateUtils.getDateRangeBounds(DateFilterRange.TODAY, calYesterday.timeInMillis)
@@ -234,14 +286,13 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
 
-        // Overall monthly budget for Hero Card
         val overallBudget = budgetProgressList.firstOrNull {
             it.budget.categoryId == null && it.budget.periodType == BudgetPeriod.MONTHLY.name
         } ?: budgetProgressList.firstOrNull { it.budget.categoryId == null }
 
         val overallBudgetLimit = overallBudget?.budget?.amountLimit
             ?: budgetProgressList.filter { it.budget.periodType == BudgetPeriod.MONTHLY.name }.sumOf { it.budget.amountLimit }
-        val overallBudgetSpent = overallBudget?.spent ?: periodExpenses
+        val overallBudgetSpent = overallBudget?.spent ?: monthlyExpenses
         val overallBudgetRemaining = (overallBudgetLimit - overallBudgetSpent)
         val overallUtilPct = if (overallBudgetLimit > 0.0) {
             ((overallBudgetSpent / overallBudgetLimit) * 100.0).toFloat()
@@ -262,7 +313,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             else -> 0.0
         }
 
-        // 4. Category Breakdown (Expenses & Income for active period)
+        // 4. Category Breakdown
         val expenseBreakdown = computeCategoryBreakdown(
             periodTransactions.filter { it.type == TransactionType.EXPENSE.name },
             catMap
@@ -271,13 +322,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             periodTransactions.filter { it.type == TransactionType.INCOME.name },
             catMap
         )
-
         val topCategory = expenseBreakdown.firstOrNull()
-        val transitCat = expenseBreakdown.firstOrNull {
-            it.categoryName.contains("Transport", ignoreCase = true) ||
-                it.categoryName.contains("Travel", ignoreCase = true) ||
-                it.categoryName.contains("Fuel", ignoreCase = true)
-        } ?: expenseBreakdown.getOrNull(1)
 
         // 5. 6-Month Financial Trend
         val monthlyTrend = buildMonthlyTrend(transactions, ctrl.referenceMonthMillis)
@@ -304,7 +349,20 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             SavingsGoalProgress(goal, rem, pct)
         }
 
-        // 8. In-App Notifications & Reminders (Section 12)
+        // 8. Udhar Khata & Group Summaries
+        val udharContactSummaries = UdharAndGroupCalculator.computeContactSummaries(
+            contacts = ug.udharContacts,
+            transactions = ug.udharTransactions
+        )
+        val udharOverall = UdharAndGroupCalculator.computeOverallUdharSummary(udharContactSummaries)
+        val groupSummaries = UdharAndGroupCalculator.computeGroupSummaries(
+            groups = ug.groups,
+            allMembers = ug.groupMembers,
+            allExpenses = ug.groupExpenses,
+            allSplits = ug.groupSplits
+        )
+
+        // 9. Notifications
         val notifications = buildNotifications(
             budgets = budgetProgressList,
             recurring = recurringStatus,
@@ -322,6 +380,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             monthlyIncome = monthlyIncome,
             monthlyExpenses = monthlyExpenses,
             todaysExpenses = todaysExpenses,
+            todaysIncome = todaysIncome,
             todayDeltaPercent = todayDeltaPercent,
             weeklyExpenses = weeklyExpenses,
             monthlySavings = monthlySavings,
@@ -334,9 +393,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             daysRemainingInMonth = daysLeft,
             smartDailyCap = smartDailyCap,
             topCategoryName = topCategory?.categoryName ?: "No Expenses",
-            topCategoryAmount = topCategory?.amount ?: 0.0,
-            transitOrSecondCategoryName = transitCat?.categoryName ?: "Transit",
-            transitOrSecondCategoryAmount = transitCat?.amount ?: 0.0
+            topCategoryAmount = topCategory?.amount ?: 0.0
         )
 
         return RupeeFlowUiState(
@@ -357,6 +414,10 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
             budgets = budgetProgressList,
             recurringRules = recurringStatus,
             savingsGoals = goalProgress,
+            udharSummary = udharOverall,
+            udharContacts = udharContactSummaries,
+            udharTransactions = ug.udharTransactions,
+            groups = groupSummaries,
             notifications = notifications,
             ledgerFilter = ctrl.ledgerFilter,
             statusMessage = ctrl.statusMessage
@@ -512,7 +573,9 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
 
         val filtered = state.allTransactions.filter { tx ->
             if (tx.dateMillis !in start..end) return@filter false
-            if (f.typeFilter != null && tx.type != f.typeFilter) return@filter false
+            if (f.typeFilter == TransactionType.EXPENSE.name && tx.type != TransactionType.EXPENSE.name) return@filter false
+            if (f.typeFilter == TransactionType.INCOME.name && tx.type != TransactionType.INCOME.name) return@filter false
+            if (f.typeFilter == "RECURRING" && tx.recurringRuleId == null) return@filter false
             if (f.categoryId != null && tx.categoryId != f.categoryId) return@filter false
             if (f.accountId != null && tx.accountId != f.accountId && tx.toAccountId != f.accountId) return@filter false
             if (f.paymentMethod != null && tx.paymentMethod != f.paymentMethod) return@filter false
@@ -563,15 +626,6 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun setReferenceMonth(millis: Long) {
-        controls.update {
-            it.copy(
-                referenceMonthMillis = millis,
-                dashboardDateFilter = DateFilterRange.THIS_MONTH
-            )
-        }
-    }
-
     fun updateLedgerFilter(transform: (LedgerFilterState) -> LedgerFilterState) {
         controls.update { it.copy(ledgerFilter = transform(it.ledgerFilter)) }
     }
@@ -611,7 +665,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteTransaction(id: Long) {
         viewModelScope.launch {
             repository.deleteTransaction(id)
-            showStatus("Transaction deleted & balances recalculated")
+            showStatus("Transaction deleted & totals recalculated")
         }
     }
 
@@ -648,7 +702,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveBudget(budget: BudgetEntity) {
         viewModelScope.launch {
             runCatching { repository.saveBudget(budget) }
-                .onSuccess { showStatus(if (budget.id == 0L) "Budget created" else "Budget updated") }
+                .onSuccess { showStatus(if (budget.id == 0L) "Budget saved" else "Budget updated") }
                 .onFailure { showStatus(it.message ?: "Invalid budget") }
         }
     }
@@ -663,7 +717,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveRecurringRule(rule: RecurringRuleEntity) {
         viewModelScope.launch {
             runCatching { repository.saveRecurringRule(rule) }
-                .onSuccess { showStatus("Recurring rule saved") }
+                .onSuccess { showStatus("Recurring schedule saved") }
                 .onFailure { showStatus(it.message ?: "Invalid recurring rule") }
         }
     }
@@ -671,7 +725,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleRecurringRule(rule: RecurringRuleEntity) {
         viewModelScope.launch {
             repository.saveRecurringRule(rule.copy(isActive = !rule.isActive))
-            showStatus(if (!rule.isActive) "Recurring rule resumed" else "Recurring rule paused")
+            showStatus(if (!rule.isActive) "Recurring schedule resumed" else "Recurring schedule paused")
         }
     }
 
@@ -692,7 +746,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteRecurringRule(id: Long) {
         viewModelScope.launch {
             repository.deleteRecurringRule(id)
-            showStatus("Recurring rule deleted")
+            showStatus("Recurring schedule deleted")
         }
     }
 
@@ -718,6 +772,104 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // ==================== UDHAR KHATA INTENTS ====================
+
+    fun saveUdharContact(contact: UdharContactEntity, onSaved: ((Long) -> Unit)? = null) {
+        viewModelScope.launch {
+            runCatching { repository.saveUdharContact(contact) }
+                .onSuccess { id ->
+                    showStatus(if (contact.id == 0L) "Contact \"${contact.name}\" added" else "Contact updated")
+                    onSaved?.invoke(id)
+                }
+                .onFailure { showStatus(it.message ?: "Invalid contact") }
+        }
+    }
+
+    fun deleteUdharContact(contactId: Long) {
+        viewModelScope.launch {
+            repository.deleteUdharContact(contactId)
+            showStatus("Contact and Udhar history deleted")
+        }
+    }
+
+    fun saveUdharTransaction(tx: UdharTransactionEntity) {
+        viewModelScope.launch {
+            runCatching { repository.saveUdharTransaction(tx) }
+                .onSuccess {
+                    showStatus(if (tx.id == 0L) "Udhar entry saved" else "Udhar entry updated & balance recalculated")
+                }
+                .onFailure { showStatus(it.message ?: "Unable to save Udhar entry") }
+        }
+    }
+
+    fun deleteUdharTransaction(txId: Long) {
+        viewModelScope.launch {
+            repository.deleteUdharTransaction(txId)
+            showStatus("Udhar entry deleted & balance recalculated")
+        }
+    }
+
+    fun markUdharContactSettled(contactId: Long, netBalance: Double) {
+        viewModelScope.launch {
+            repository.settleUdharContactBalance(contactId, netBalance)
+            showStatus("Account marked as Settled")
+        }
+    }
+
+    // ==================== GROUP EXPENSE INTENTS ====================
+
+    fun saveGroup(group: ExpenseGroupEntity, members: List<GroupMemberEntity>, onSaved: ((Long) -> Unit)? = null) {
+        viewModelScope.launch {
+            runCatching { repository.saveGroupWithMembers(group, members) }
+                .onSuccess { id ->
+                    showStatus(if (group.id == 0L) "Group \"${group.name}\" created" else "Group updated")
+                    onSaved?.invoke(id)
+                }
+                .onFailure { showStatus(it.message ?: "Unable to save group") }
+        }
+    }
+
+    fun addGroupMember(member: GroupMemberEntity) {
+        viewModelScope.launch {
+            runCatching { repository.addGroupMember(member) }
+                .onSuccess { showStatus("Added ${member.name} to group") }
+                .onFailure { showStatus(it.message ?: "Unable to add member") }
+        }
+    }
+
+    fun deleteGroupMember(memberId: Long) {
+        viewModelScope.launch {
+            repository.deleteGroupMember(memberId)
+            showStatus("Member removed from group")
+        }
+    }
+
+    fun deleteGroup(groupId: Long) {
+        viewModelScope.launch {
+            repository.deleteGroup(groupId)
+            showStatus("Group deleted")
+        }
+    }
+
+    fun saveGroupExpense(expense: GroupExpenseEntity, splits: List<GroupExpenseSplitEntity>) {
+        viewModelScope.launch {
+            runCatching { repository.saveGroupExpenseWithSplits(expense, splits) }
+                .onSuccess {
+                    val label = if (expense.isSettlement) "Settlement recorded" else if (expense.id == 0L) "Group expense added" else "Group expense updated"
+                    showStatus(label)
+                }
+                .onFailure { showStatus(it.message ?: "Unable to save group expense") }
+        }
+    }
+
+    fun deleteGroupExpense(expenseId: Long) {
+        viewModelScope.launch {
+            repository.deleteGroupExpense(expenseId)
+            showStatus("Group expense deleted & balances recalculated")
+        }
+    }
+
+    // --- Settings & Backup ---
     fun toggleTheme() {
         viewModelScope.launch {
             repository.setDarkTheme(!uiState.value.settings.darkTheme)
@@ -768,7 +920,7 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
     fun restoreBackupJson(json: String) {
         viewModelScope.launch {
             repository.restoreFromBackupJson(json)
-                .onSuccess { txCount -> showStatus("Backup restored ($txCount transactions)") }
+                .onSuccess { count -> showStatus("Backup restored ($count records)") }
                 .onFailure { err -> showStatus("Restore failed: ${err.message}") }
         }
     }
@@ -780,11 +932,3 @@ class RupeeFlowViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 }
-
-private data class CoreDataBundle(
-    val accounts: List<AccountEntity>,
-    val categories: List<CategoryEntity>,
-    val transactions: List<TransactionEntity>,
-    val budgets: List<BudgetEntity>,
-    val recurring: List<RecurringRuleEntity>
-)

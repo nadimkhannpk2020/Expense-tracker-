@@ -6,9 +6,13 @@ import com.example.data.local.CategoryEntity
 import com.example.data.local.RecurringRuleEntity
 import com.example.data.local.SavingsGoalEntity
 import com.example.data.local.TransactionEntity
+import com.example.data.local.UdharTransactionEntity
 import com.example.data.model.DateFilterRange
 import com.example.data.model.SortOption
 import com.example.data.preferences.UserSettings
+import com.example.util.GroupSummary
+import com.example.util.UdharContactSummary
+import com.example.util.UdharOverallSummary
 
 data class AccountSummary(
     val account: AccountEntity,
@@ -79,7 +83,7 @@ data class AppNotification(
 
 data class LedgerFilterState(
     val searchQuery: String = "",
-    val typeFilter: String? = null, // null = All, EXPENSE, INCOME, TRANSFER
+    val typeFilter: String? = null, // null = All, EXPENSE, INCOME, UDHAR, GROUP, RECURRING
     val categoryId: Long? = null,
     val accountId: Long? = null,
     val paymentMethod: String? = null,
@@ -99,6 +103,7 @@ data class DashboardMetrics(
     val monthlyIncome: Double = 0.0,
     val monthlyExpenses: Double = 0.0,
     val todaysExpenses: Double = 0.0,
+    val todaysIncome: Double = 0.0,
     val todayDeltaPercent: Int = 0,
     val weeklyExpenses: Double = 0.0,
     val monthlySavings: Double = 0.0,
@@ -111,9 +116,7 @@ data class DashboardMetrics(
     val daysRemainingInMonth: Int = 1,
     val smartDailyCap: Double = 0.0,
     val topCategoryName: String = "None",
-    val topCategoryAmount: Double = 0.0,
-    val transitOrSecondCategoryName: String = "Transit",
-    val transitOrSecondCategoryAmount: Double = 0.0
+    val topCategoryAmount: Double = 0.0
 )
 
 data class RupeeFlowUiState(
@@ -134,6 +137,10 @@ data class RupeeFlowUiState(
     val budgets: List<BudgetProgressItem> = emptyList(),
     val recurringRules: List<RecurringStatusItem> = emptyList(),
     val savingsGoals: List<SavingsGoalProgress> = emptyList(),
+    val udharSummary: UdharOverallSummary = UdharOverallSummary(),
+    val udharContacts: List<UdharContactSummary> = emptyList(),
+    val udharTransactions: List<UdharTransactionEntity> = emptyList(),
+    val groups: List<GroupSummary> = emptyList(),
     val notifications: List<AppNotification> = emptyList(),
     val ledgerFilter: LedgerFilterState = LedgerFilterState(),
     val statusMessage: String? = null

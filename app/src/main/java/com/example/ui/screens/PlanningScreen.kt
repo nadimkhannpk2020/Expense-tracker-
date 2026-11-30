@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -28,7 +30,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -76,9 +77,10 @@ import kotlin.math.roundToInt
 @Composable
 fun PlanningScreen(
     state: RupeeFlowUiState,
+    initialTab: String = "accounts",
+    onBack: (() -> Unit)? = null,
     onSaveAccount: (AccountEntity) -> Unit,
     onDeleteAccount: (Long) -> Unit,
-    onOpenTransfer: () -> Unit,
     onViewAccountHistory: (Long) -> Unit,
     onSaveBudget: (BudgetEntity) -> Unit,
     onDeleteBudget: (Long) -> Unit,
@@ -92,10 +94,14 @@ fun PlanningScreen(
     onDeleteGoal: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler { onBack() }
+    }
+
     val tokens = RupeeFlowThemeTokens.colors
     val currency = state.settings.currency
 
-    var activeTab by remember { mutableStateOf("accounts") }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var editingAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var deletingAccount by remember { mutableStateOf<AccountSummary?>(null) }
@@ -113,19 +119,46 @@ fun PlanningScreen(
     var contributingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
     var deletingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
 
+    val screenTitle = when (activeTab) {
+        "accounts" -> "Payment Accounts"
+        "budgets" -> "Budget Settings"
+        "recurring" -> "Repeats (Recurring)"
+        else -> "Savings Goals"
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 64.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                text = "Financial Planning",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onBack != null) {
+                    Surface(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable { onBack() }
+                            .testTag("planning_back_button"),
+                        shape = CircleShape,
+                        color = tokens.pill
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                Text(
+                    text = screenTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
         }
 
         item {
@@ -133,7 +166,7 @@ fun PlanningScreen(
                 items = listOf(
                     SegmentTabItem("accounts", "Accounts"),
                     SegmentTabItem("budgets", "Budgets"),
-                    SegmentTabItem("recurring", "Recurring"),
+                    SegmentTabItem("recurring", "Repeats"),
                     SegmentTabItem("goals", "Goals")
                 ),
                 selectedId = activeTab,
@@ -154,35 +187,19 @@ fun PlanningScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Button(
+                            onClick = {
+                                editingAccount = null
+                                showAccountDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_account_button"),
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    editingAccount = null
-                                    showAccountDialog = true
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("add_account_button"),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add Account")
-                            }
-                            OutlinedButton(
-                                onClick = onOpenTransfer,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("account_transfer_button"),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Transfer")
-                            }
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Payment Account")
                         }
                     }
                 }
@@ -464,7 +481,8 @@ fun PlanningScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(r.title, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "${item.categoryName} • ${item.accountName} • ${r.frequency}",
+                                        "${item.categoryName} • ${item.accountName} • ${r.frequency}" +
+                                            (r.endDateMillis?.let { " • Ends ${DateUtils.formatDate(it, state.settings.dateFormat.pattern)}" } ?: ""),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -254,6 +254,124 @@ object ExportManager {
         return file
     }
 
+    /**
+     * Generates a clean tabular A4 PDF for Udhar Outstanding, Contact-wise Ledger,
+     * Group Settlement, or Budget Utilization reports.
+     */
+    fun generateSummaryTablePdf(
+        context: Context,
+        reportTitle: String,
+        periodLabel: String,
+        kpis: List<Pair<String, String>>,
+        headers: List<String>,
+        rows: List<List<String>>,
+        datePattern: String
+    ): File {
+        val pdf = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 36f
+
+        val headerBgPaint = Paint().apply { color = Color.parseColor("#006B3E") }
+        val cardBgPaint = Paint().apply { color = Color.parseColor("#F1F5F9") }
+        val linePaint = Paint().apply { color = Color.parseColor("#CBD5E1"); strokeWidth = 1f }
+        val titlePaint = Paint().apply {
+            color = Color.WHITE; textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+        }
+        val subtitlePaint = Paint().apply { color = Color.parseColor("#D5F5E3"); textSize = 10f; isAntiAlias = true }
+        val sectionPaint = Paint().apply {
+            color = Color.parseColor("#0F172A"); textSize = 12.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); isAntiAlias = true
+        }
+        val bodyPaint = Paint().apply { color = Color.parseColor("#1E293B"); textSize = 9.5f; isAntiAlias = true }
+        val boldBodyPaint = Paint(bodyPaint).apply { typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val mutedPaint = Paint().apply { color = Color.parseColor("#64748B"); textSize = 8.5f; isAntiAlias = true }
+
+        var pageNum = 1
+        var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        var canvas = page.canvas
+
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 78f, headerBgPaint)
+        canvas.drawText("Hisab Khata-AI — $reportTitle", margin, 34f, titlePaint)
+        canvas.drawText(periodLabel, margin, 54f, subtitlePaint)
+        canvas.drawText("Generated: ${DateUtils.formatDateTime(System.currentTimeMillis(), datePattern)}", margin, 68f, subtitlePaint)
+
+        var y = 100f
+        if (kpis.isNotEmpty()) {
+            val boxWidth = (pageWidth - margin * 2 - (kpis.size - 1) * 10f) / kpis.size.toFloat()
+            kpis.forEachIndexed { idx, (label, value) ->
+                val left = margin + idx * (boxWidth + 10f)
+                canvas.drawRoundRect(left, y, left + boxWidth, y + 50f, 8f, 8f, cardBgPaint)
+                canvas.drawText(label, left + 10f, y + 18f, mutedPaint)
+                canvas.drawText(value.take(18), left + 10f, y + 37f, sectionPaint)
+            }
+            y += 72f
+        }
+
+        val colCount = headers.size.coerceAtLeast(1)
+        val colWidth = (pageWidth - margin * 2) / colCount.toFloat()
+
+        fun drawHdr() {
+            headers.forEachIndexed { idx, h ->
+                canvas.drawText(h.take(18), margin + idx * colWidth, y, boldBodyPaint)
+            }
+            canvas.drawLine(margin, y + 5f, pageWidth - margin, y + 5f, linePaint)
+            y += 18f
+        }
+
+        drawHdr()
+        rows.forEach { row ->
+            if (y > pageHeight - 54f) {
+                canvas.drawText("Page $pageNum", pageWidth - margin - 40f, pageHeight - 20f, mutedPaint)
+                pdf.finishPage(page)
+                pageNum++
+                page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                canvas = page.canvas
+                y = 44f
+                drawHdr()
+            }
+            row.forEachIndexed { idx, cell ->
+                canvas.drawText(cell.take(22), margin + idx * colWidth, y, bodyPaint)
+            }
+            y += 6f
+            canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
+            y += 13f
+        }
+
+        canvas.drawText("Created & Developed by Hamiflab", margin, pageHeight - 20f, mutedPaint)
+        canvas.drawText("Page $pageNum", pageWidth - margin - 40f, pageHeight - 20f, mutedPaint)
+        pdf.finishPage(page)
+
+        val file = File(exportsDir(context), "HisabKhataAI_${reportTitle.replace(" ", "_")}_${System.currentTimeMillis()}.pdf")
+        FileOutputStream(file).use { pdf.writeTo(it) }
+        pdf.close()
+        return file
+    }
+
+    fun generateGenericExcelXml(
+        sheetTitle: String,
+        kpis: List<Pair<String, String>>,
+        headers: List<String>,
+        rows: List<List<String>>,
+        datePattern: String
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine("""<?mso-application progid="Excel.Sheet"?>""")
+        sb.appendLine("""<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">""")
+        sb.appendLine("""<Worksheet ss:Name="Summary"><Table>""")
+        sb.appendLine(xmlRow(listOf("Report", sheetTitle)))
+        sb.appendLine(xmlRow(listOf("Generated On", DateUtils.formatDateTime(System.currentTimeMillis(), datePattern))))
+        kpis.forEach { (k, v) -> sb.appendLine(xmlRow(listOf(k, v))) }
+        sb.appendLine("""</Table></Worksheet>""")
+        sb.appendLine("""<Worksheet ss:Name="Details"><Table>""")
+        sb.appendLine(xmlRow(headers))
+        rows.forEach { sb.appendLine(xmlRow(it)) }
+        sb.appendLine("""</Table></Worksheet></Workbook>""")
+        return sb.toString()
+    }
+
     private fun drawTableHeader(
         canvas: Canvas,
         left: Float,

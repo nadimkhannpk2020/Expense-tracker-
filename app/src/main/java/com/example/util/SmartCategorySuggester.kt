@@ -312,8 +312,7 @@ object SmartCategorySuggester {
         var highestRuleScore = 0
 
         for (rule in rules) {
-            val cat = typeCategories.firstOrNull { it.name.equals(rule.categoryName, ignoreCase = true) }
-                ?: continue
+            val cat = findCategoryByAlias(typeCategories, rule.categoryName) ?: continue
             var ruleScore = 0
             for (kw in rule.primaryKeywords) {
                 if (containsWholeWordOrPhrase(alphabeticText, kw)) {
@@ -357,7 +356,7 @@ object SmartCategorySuggester {
 
         // Build 2-3 smart relevant alternatives (other scored hits + domain-related categories)
         val relatedFromRule = matchedRule?.relatedCategories.orEmpty().mapNotNull { relName ->
-            typeCategories.firstOrNull { it.name.equals(relName, ignoreCase = true) }
+            findCategoryByAlias(typeCategories, relName)
         }
         val frequentFallback = mostFrequentCategories(type, typeCategories, history)
         val alternatives = (rankedByScore.drop(1) + relatedFromRule + frequentFallback + typeCategories)
@@ -400,6 +399,25 @@ object SmartCategorySuggester {
         val escaped = Regex.escape(keyword)
         return Regex("""\b$escaped\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
     }
+
+    private fun findCategoryByAlias(
+        categories: List<CategoryEntity>,
+        canonicalName: String
+    ): CategoryEntity? {
+        categories.firstOrNull { it.name.equals(canonicalName, ignoreCase = true) }?.let { return it }
+        val aliases = categoryAliases[canonicalName] ?: emptyList()
+        return categories.firstOrNull { cat ->
+            aliases.any { alias -> cat.name.equals(alias, ignoreCase = true) || cat.name.contains(alias, ignoreCase = true) }
+        }
+    }
+
+    private val categoryAliases = mapOf(
+        "Healthcare" to listOf("Health & Medical", "Medical", "Health"),
+        "Rent" to listOf("Housing / Rent", "Housing", "Rent"),
+        "Groceries" to listOf("Grocery", "Groceries"),
+        "Internet & Mobile" to listOf("Mobile / Internet", "Internet", "Mobile"),
+        "Other Expenses" to listOf("Other", "Other Expenses")
+    )
 
     private val stopWords = setOf(
         "rs", "inr", "rupees", "rupee", "rupaye", "rupaiye", "spent", "paid", "for", "on", "at",

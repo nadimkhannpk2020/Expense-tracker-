@@ -25,10 +25,12 @@ import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Chair
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsTransit
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.LocalGasStation
@@ -36,7 +38,9 @@ import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.School
@@ -397,6 +401,9 @@ fun categoryIconFor(iconName: String): ImageVector = when (iconName) {
     "AttachMoney" -> Icons.Filled.AttachMoney
     "AccountBalanceWallet" -> Icons.Filled.AccountBalanceWallet
     "Savings" -> Icons.Filled.Savings
+    "Person" -> Icons.Filled.Person
+    "Groups" -> Icons.Filled.Groups
+    "Celebration" -> Icons.Filled.Celebration
     "MoreHoriz" -> Icons.Filled.MoreHoriz
     else -> Icons.Filled.Category
 }
@@ -413,8 +420,9 @@ fun accountIconFor(type: String): ImageVector = when (AccountType.entries.firstO
 fun paymentMethodIconFor(method: PaymentMethod): ImageVector = when (method) {
     PaymentMethod.UPI -> Icons.Filled.QrCode2
     PaymentMethod.CASH -> Icons.Filled.Payments
+    PaymentMethod.BANK_TRANSFER, PaymentMethod.NET_BANKING -> Icons.Filled.AccountBalance
     PaymentMethod.CARD, PaymentMethod.CREDIT_CARD, PaymentMethod.DEBIT_CARD -> Icons.Filled.CreditCard
-    PaymentMethod.NET_BANKING -> Icons.Filled.AccountBalance
+    PaymentMethod.CHEQUE -> Icons.Filled.Receipt
     PaymentMethod.DIGITAL_WALLET -> Icons.Filled.AccountBalanceWallet
     PaymentMethod.OTHER -> Icons.Filled.MoreHoriz
 }

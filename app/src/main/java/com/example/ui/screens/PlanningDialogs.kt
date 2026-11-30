@@ -296,7 +296,9 @@ fun RecurringEditorDialog(
     }
     var customDays by remember { mutableStateOf((existing?.customIntervalDays ?: 30).toString()) }
     var nextDueMillis by remember { mutableLongStateOf(existing?.nextDueDateMillis ?: System.currentTimeMillis()) }
+    var endDateMillis by remember { mutableStateOf(existing?.endDateMillis) }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showEndDatePicker by remember { mutableStateOf(false) }
 
     val filteredCats = categories.filter { it.type == type }
 
@@ -363,10 +365,35 @@ fun RecurringEditorDialog(
                     color = RupeeFlowThemeTokens.colors.pill
                 ) {
                     Text(
-                        text = "Next Due Date: ${DateUtils.formatDate(nextDueMillis, datePattern)}",
+                        text = "Start / Next Due: ${DateUtils.formatDate(nextDueMillis, datePattern)}",
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { showEndDatePicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        color = RupeeFlowThemeTokens.colors.pill
+                    ) {
+                        Text(
+                            text = if (endDateMillis != null) {
+                                "End Date: ${DateUtils.formatDate(endDateMillis!!, datePattern)}"
+                            } else {
+                                "End Date: Optional (Tap to set)"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    if (endDateMillis != null) {
+                        TextButton(onClick = { endDateMillis = null }) { Text("Clear") }
+                    }
                 }
                 Text("Category", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -404,7 +431,8 @@ fun RecurringEditorDialog(
                                 accountId = accountId,
                                 frequency = frequency.name,
                                 customIntervalDays = customDays.toIntOrNull()?.coerceAtLeast(1) ?: 30,
-                                nextDueDateMillis = nextDueMillis
+                                nextDueDateMillis = nextDueMillis,
+                                endDateMillis = endDateMillis
                             ) ?: RecurringRuleEntity(
                                 title = title.trim(),
                                 amount = amt,
@@ -414,11 +442,13 @@ fun RecurringEditorDialog(
                                 paymentMethod = PaymentMethod.UPI.name,
                                 frequency = frequency.name,
                                 customIntervalDays = customDays.toIntOrNull()?.coerceAtLeast(1) ?: 30,
-                                nextDueDateMillis = nextDueMillis
+                                nextDueDateMillis = nextDueMillis,
+                                endDateMillis = endDateMillis
                             )
                         )
                     }
-                }
+                },
+                enabled = title.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) > 0.0
             ) { Text("Save") }
         },
         dismissButton = {
@@ -428,6 +458,13 @@ fun RecurringEditorDialog(
 
     if (showDatePicker) {
         RupeeFlowDatePickerDialog(nextDueMillis, { nextDueMillis = it; showDatePicker = false }, { showDatePicker = false })
+    }
+    if (showEndDatePicker) {
+        RupeeFlowDatePickerDialog(
+            initialMillis = endDateMillis ?: (nextDueMillis + 90L * 86_400_000L),
+            onDateSelected = { endDateMillis = it; showEndDatePicker = false },
+            onDismiss = { showEndDatePicker = false }
+        )
     }
 }
 

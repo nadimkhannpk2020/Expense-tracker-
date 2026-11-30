@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.AccountType
 import com.example.data.model.TransactionType
 
@@ -14,9 +16,15 @@ import com.example.data.model.TransactionType
         TransactionEntity::class,
         BudgetEntity::class,
         RecurringRuleEntity::class,
-        SavingsGoalEntity::class
+        SavingsGoalEntity::class,
+        UdharContactEntity::class,
+        UdharTransactionEntity::class,
+        ExpenseGroupEntity::class,
+        GroupMemberEntity::class,
+        GroupExpenseEntity::class,
+        GroupExpenseSplitEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class RupeeFlowDatabase : RoomDatabase() {
@@ -26,10 +34,99 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
     abstract fun budgetDao(): BudgetDao
     abstract fun recurringRuleDao(): RecurringRuleDao
     abstract fun savingsGoalDao(): SavingsGoalDao
+    abstract fun udharContactDao(): UdharContactDao
+    abstract fun udharTransactionDao(): UdharTransactionDao
+    abstract fun expenseGroupDao(): ExpenseGroupDao
+    abstract fun groupMemberDao(): GroupMemberDao
+    abstract fun groupExpenseDao(): GroupExpenseDao
+    abstract fun groupExpenseSplitDao(): GroupExpenseSplitDao
 
     companion object {
         @Volatile
         private var INSTANCE: RupeeFlowDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recurring_rules ADD COLUMN endDateMillis INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `udhar_contacts` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `udhar_transactions` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `contactId` INTEGER NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `dateMillis` INTEGER NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `paymentMethod` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `expense_groups` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_members` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `groupId` INTEGER NOT NULL,
+                        `contactId` INTEGER,
+                        `name` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `isCurrentUser` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_expenses` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `groupId` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `paidByMemberId` INTEGER NOT NULL,
+                        `categoryName` TEXT NOT NULL,
+                        `dateMillis` INTEGER NOT NULL,
+                        `splitMethod` TEXT NOT NULL,
+                        `receiptUri` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `isSettlement` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `group_expense_splits` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `expenseId` INTEGER NOT NULL,
+                        `memberId` INTEGER NOT NULL,
+                        `shareAmount` REAL NOT NULL,
+                        `percentage` REAL NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): RupeeFlowDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -38,6 +135,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                     RupeeFlowDatabase::class.java,
                     "rupeeflow_finance.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
@@ -45,7 +143,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
         }
 
         fun defaultCategories(): List<CategoryEntity> = listOf(
-            // 18 Default Expense Categories
+            // Default Expense Categories (covers all standard + user requested categories)
             CategoryEntity(
                 name = "Food & Dining",
                 type = TransactionType.EXPENSE.name,
@@ -87,7 +185,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Rent",
+                name = "Housing / Rent",
                 type = TransactionType.EXPENSE.name,
                 subcategoriesCsv = "House Rent,Maintenance,Society Charges",
                 iconName = "Home",
@@ -103,15 +201,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Water Bill",
-                type = TransactionType.EXPENSE.name,
-                subcategoriesCsv = "Municipal Water,Drinking Water Can",
-                iconName = "WaterDrop",
-                colorHex = 0xFF0284C7,
-                isDefault = true
-            ),
-            CategoryEntity(
-                name = "Internet & Mobile",
+                name = "Mobile / Internet",
                 type = TransactionType.EXPENSE.name,
                 subcategoriesCsv = "Broadband,Mobile Recharge,Postpaid",
                 iconName = "Wifi",
@@ -119,7 +209,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Healthcare",
+                name = "Health & Medical",
                 type = TransactionType.EXPENSE.name,
                 subcategoriesCsv = "Doctor Visit,Pharmacy,Lab Tests,Dental",
                 iconName = "MedicalServices",
@@ -129,7 +219,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
             CategoryEntity(
                 name = "Education",
                 type = TransactionType.EXPENSE.name,
-                subcategoriesCsv = "Tuition,Books,Online Courses,Certification",
+                subcategoriesCsv = "School Fees,Tuition,Books,Online Courses",
                 iconName = "School",
                 colorHex = 0xFF7C3AED,
                 isDefault = true
@@ -159,14 +249,6 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Insurance",
-                type = TransactionType.EXPENSE.name,
-                subcategoriesCsv = "Health Insurance,Term Life,Vehicle Insurance",
-                iconName = "Shield",
-                colorHex = 0xFF0F766E,
-                isDefault = true
-            ),
-            CategoryEntity(
                 name = "Business Expenses",
                 type = TransactionType.EXPENSE.name,
                 subcategoriesCsv = "Software,Office Supplies,Client Meetings,Travel",
@@ -175,22 +257,22 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Household Expenses",
+                name = "Personal",
                 type = TransactionType.EXPENSE.name,
-                subcategoriesCsv = "Domestic Help,Repairs,Cleaning,Laundry",
-                iconName = "Chair",
-                colorHex = 0xFF475569,
+                subcategoriesCsv = "Grooming,Fitness,Self Care,Gifts",
+                iconName = "Person",
+                colorHex = 0xFF0F766E,
                 isDefault = true
             ),
             CategoryEntity(
-                name = "Other Expenses",
+                name = "Other",
                 type = TransactionType.EXPENSE.name,
-                subcategoriesCsv = "Donations,Fees,Miscellaneous",
+                subcategoriesCsv = "Water Bill,Insurance,Donations,Miscellaneous",
                 iconName = "MoreHoriz",
                 colorHex = 0xFF64748B,
                 isDefault = true
             ),
-            // 7 Default Income Categories
+            // Default Income Categories
             CategoryEntity(
                 name = "Salary",
                 type = TransactionType.INCOME.name,
