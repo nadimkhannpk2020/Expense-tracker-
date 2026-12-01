@@ -321,5 +321,68 @@ class ExampleUnitTest {
         assertTrue(settledSummary.isFullySettled)
         assertTrue(settledSummary.settlements.isEmpty())
     }
+
+    @Test
+    fun equalThousandSplitDecimalPercentagesAndZeroShareWorkAccurately() {
+        // ₹1,000 split equally across 3 -> ₹333.34, ₹333.33, ₹333.33 (exact ₹1,000.00 sum)
+        val eq1000 = UdharAndGroupCalculator.computeEqualSplits(1000.0, listOf(1L, 2L, 3L))
+        assertEquals(333.34, eq1000[0].second, 0.001)
+        assertEquals(333.33, eq1000[1].second, 0.001)
+        assertEquals(333.33, eq1000[2].second, 0.001)
+        assertEquals(1000.0, eq1000.sumOf { it.second }, 0.001)
+
+        // Decimal percentages (12.5%, 37.5%, 50%, 0%) on ₹1,000 -> ₹125, ₹375, ₹500, ₹0
+        val decPct = UdharAndGroupCalculator.computePercentageSplits(
+            1000.0,
+            listOf(1L to 12.5, 2L to 37.5, 3L to 50.0, 4L to 0.0)
+        )
+        assertEquals(125.0, decPct[0].second, 0.01)
+        assertEquals(375.0, decPct[1].second, 0.01)
+        assertEquals(500.0, decPct[2].second, 0.01)
+        assertEquals(0.0, decPct[3].second, 0.01)
+        assertEquals(1000.0, decPct.sumOf { it.second }, 0.01)
+    }
+
+    @Test
+    fun partialGroupSettlementReducesRemainingDueWithoutInflatingTotalSpent() {
+        val group = ExpenseGroupEntity(id = 2, name = "Office Party")
+        val you = GroupMemberEntity(id = 1, groupId = 2, name = "You", isCurrentUser = true)
+        val charlie = GroupMemberEntity(id = 2, groupId = 2, name = "Charlie")
+        val now = System.currentTimeMillis()
+
+        // You paid ₹2,600 split equally -> Charlie owes You ₹1,300
+        val bill = GroupExpenseEntity(
+            id = 20, groupId = 2, title = "Dinner", amount = 2600.0,
+            paidByMemberId = 1, splitMethod = GroupSplitMethod.EQUAL.name, dateMillis = now
+        )
+        val billSplits = listOf(
+            GroupExpenseSplitEntity(id = 1, expenseId = 20, memberId = 1, shareAmount = 1300.0),
+            GroupExpenseSplitEntity(id = 2, expenseId = 20, memberId = 2, shareAmount = 1300.0)
+        )
+
+        // Charlie pays ₹500 partial settlement
+        val partialSettle = GroupExpenseEntity(
+            id = 21, groupId = 2, title = "Partial Settlement: Charlie -> You", amount = 500.0,
+            paidByMemberId = 2, isSettlement = true, dateMillis = now + 1000
+        )
+        val partialSplits = billSplits + GroupExpenseSplitEntity(
+            id = 3, expenseId = 21, memberId = 1, shareAmount = 500.0
+        )
+
+        val afterPartial = UdharAndGroupCalculator.computeGroupSummaries(
+            groups = listOf(group),
+            allMembers = listOf(you, charlie),
+            allExpenses = listOf(bill, partialSettle),
+            allSplits = partialSplits
+        ).first()
+
+        assertEquals(2600.0, afterPartial.totalGroupExpense, 0.01)
+        assertFalse(afterPartial.isFullySettled)
+        assertEquals(1, afterPartial.settlements.size)
+        assertEquals(800.0, afterPartial.settlements.first().amount, 0.01)
+        assertEquals(800.0, afterPartial.memberBalances.first { it.member.id == 1L }.netBalance, 0.01)
+        assertEquals(-800.0, afterPartial.memberBalances.first { it.member.id == 2L }.netBalance, 0.01)
+    }
 }
+
 

@@ -24,6 +24,8 @@ data class RupeeFlowExtendedColors(
     val card: Color,
     val pill: Color,
     val border: Color,
+    val accentSoft: Color,
+    val accentChipBg: Color,
     val mintChipBg: Color,
     val mintSoftSurface: Color,
     val mintHeroAura: Color,
@@ -44,10 +46,12 @@ val LightExtendedColors = RupeeFlowExtendedColors(
     card = LightCardSurface,
     pill = LightPillSurface,
     border = LightBorderSubtle,
+    accentSoft = OrangeSoftSurface,
+    accentChipBg = OrangeChipBg,
     mintChipBg = MintChipBg,
     mintSoftSurface = MintSoftSurface,
-    mintHeroAura = MintHeroAura,
-    mintAccent = MintGlow,
+    mintHeroAura = OrangeHeroAura,
+    mintAccent = OrangePrimaryBright,
     positive = EmeraldPrimary,
     negative = ExpenseCrimson,
     negativeSoft = ExpenseCrimsonSoft,
@@ -64,10 +68,12 @@ val DarkExtendedColors = RupeeFlowExtendedColors(
     card = DarkCardSurface,
     pill = DarkPillSurface,
     border = DarkBorderSubtle,
+    accentSoft = DarkOrangeSoftSurface,
+    accentChipBg = DarkOrangeChipBg,
     mintChipBg = DarkMintChipBg,
     mintSoftSurface = DarkMintSoftSurface,
-    mintHeroAura = Color(0xFF0E2920),
-    mintAccent = MintBright,
+    mintHeroAura = DarkOrangeSoftSurface,
+    mintAccent = DarkOrangePrimary,
     positive = DarkEmeraldPrimary,
     negative = ExpenseCrimsonDark,
     negativeSoft = Color(0xFF3B1A1D),
@@ -82,11 +88,11 @@ val DarkExtendedColors = RupeeFlowExtendedColors(
 val LocalRupeeFlowColors = staticCompositionLocalOf { LightExtendedColors }
 
 private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
+    primary = OrangePrimary,
     onPrimary = Color.White,
-    primaryContainer = MintChipBg,
-    onPrimaryContainer = EmeraldPrimaryDeep,
-    secondary = EmeraldPrimaryBright,
+    primaryContainer = OrangeChipBg,
+    onPrimaryContainer = OrangePrimaryDeep,
+    secondary = EmeraldPrimary,
     onSecondary = Color.White,
     secondaryContainer = LightPillSurface,
     onSecondaryContainer = LightInkPrimary,
@@ -104,12 +110,12 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = DarkEmeraldPrimary,
-    onPrimary = Color(0xFF022114),
-    primaryContainer = DarkMintChipBg,
-    onPrimaryContainer = MintGlow,
-    secondary = MintBright,
-    onSecondary = Color(0xFF022114),
+    primary = DarkOrangePrimary,
+    onPrimary = Color(0xFF281004),
+    primaryContainer = DarkOrangeChipBg,
+    onPrimaryContainer = Color(0xFFFFD8C2),
+    secondary = DarkEmeraldPrimary,
+    onSecondary = Color(0xFF042611),
     secondaryContainer = DarkPillSurface,
     onSecondaryContainer = DarkInkPrimary,
     tertiary = Color(0xFFFBBF24),
@@ -126,9 +132,9 @@ private val DarkColorScheme = darkColorScheme(
 )
 
 val RupeeFlowShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
     large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )

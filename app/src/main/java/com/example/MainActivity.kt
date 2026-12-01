@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.GridView
@@ -36,7 +36,6 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.People
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -68,10 +67,16 @@ import com.example.data.local.TransactionEntity
 import com.example.data.model.DateFilterRange
 import com.example.data.model.TransactionType
 import com.example.data.model.UdharTransactionType
-import com.example.ui.screens.AddEntryChooserSheet
+import com.example.ui.components.FriendsQuickActionSheet
+import com.example.ui.components.GlobalContextFab
+import com.example.ui.components.GlobalFabContext
+import com.example.ui.components.HomeQuickActionSheet
+import com.example.ui.components.MoreQuickActionSheet
 import com.example.ui.screens.AddExpenseScreen
+import com.example.ui.screens.AddGroupExpenseScreen
 import com.example.ui.screens.AddIncomeScreen
 import com.example.ui.screens.CategoriesManagementScreen
+import com.example.ui.screens.CreateEditGroupDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.ExpenseTabScreen
 import com.example.ui.screens.HelpSupportScreen
@@ -84,10 +89,12 @@ import com.example.ui.screens.PlanningScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.UdharContactEditorDialog
 import com.example.ui.screens.UdharKhataScreen
 import com.example.ui.screens.UdharTransactionEditorDialog
 import com.example.ui.theme.RupeeFlowTheme
 import com.example.ui.theme.RupeeFlowThemeTokens
+import com.example.util.GroupExpenseWithSplits
 import com.example.viewmodel.RupeeFlowViewModel
 
 private enum class AppTab(
@@ -120,12 +127,30 @@ fun RupeeFlowApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    // Primary Navigation State
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
     var activeMoreScreen by remember { mutableStateOf<MoreDestination?>(null) }
+
+    // Lifted Len-Den (Friends & Groups) Sub-Screen State for Global Context-Aware FAB
+    var lenDenSegment by remember { mutableStateOf("contacts") }
+    var selectedUdharContactId by remember { mutableStateOf<Long?>(null) }
+    var selectedGroupId by remember { mutableStateOf<Long?>(null) }
+
+    // Full-Screen Entry Form State
     var activeEntryScreen by remember { mutableStateOf<TransactionType?>(null) }
-    var activeQuickUdharType by remember { mutableStateOf<UdharTransactionType?>(null) }
-    var showingEntryChooser by remember { mutableStateOf(false) }
+    var expenseInitialCaptureMode by remember { mutableStateOf("manual") }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var activeGroupExpenseGroupId by remember { mutableStateOf<Long?>(null) }
+    var editingGroupExpense by remember { mutableStateOf<GroupExpenseWithSplits?>(null) }
+
+    // Global Context-Aware Quick-Action Sheets & Dialogs
+    var showingHomeFabMenu by remember { mutableStateOf(false) }
+    var showingFriendsFabMenu by remember { mutableStateOf(false) }
+    var showingMoreFabMenu by remember { mutableStateOf(false) }
+    var showingAddFriendDialog by remember { mutableStateOf(false) }
+    var showingCreateGroupDialog by remember { mutableStateOf(false) }
+    var activeQuickUdharType by remember { mutableStateOf<UdharTransactionType?>(null) }
+    var lockedUdharContactId by remember { mutableStateOf<Long?>(null) }
     var showingNotifications by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.statusMessage) {
@@ -139,18 +164,87 @@ fun RupeeFlowApp(
     RupeeFlowTheme(darkTheme = state.settings.darkTheme) {
         val tokens = RupeeFlowThemeTokens.colors
 
-        val openEntry: (TransactionType, TransactionEntity?) -> Unit = { type, editing ->
+        val openEntry: (TransactionType, TransactionEntity?, String) -> Unit = { type, editing, captureMode ->
             editingTransaction = editing
-            showingEntryChooser = false
+            expenseInitialCaptureMode = captureMode
+            showingHomeFabMenu = false
+            showingFriendsFabMenu = false
+            showingMoreFabMenu = false
             activeEntryScreen = if (type == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
         }
 
         val openEntryByName: (String, TransactionEntity?) -> Unit = { typeName, editing ->
             val resolved = if (typeName == TransactionType.INCOME.name) TransactionType.INCOME else TransactionType.EXPENSE
-            openEntry(resolved, editing)
+            openEntry(resolved, editing, "manual")
         }
 
-        val isShowingFullScreen = activeEntryScreen != null || activeMoreScreen != null
+        val isAnyModalOrFormOpen = activeEntryScreen != null ||
+            activeGroupExpenseGroupId != null ||
+            showingHomeFabMenu ||
+            showingFriendsFabMenu ||
+            showingMoreFabMenu ||
+            showingAddFriendDialog ||
+            showingCreateGroupDialog ||
+            activeQuickUdharType != null ||
+            showingNotifications
+
+        val isShowingFullScreen = activeEntryScreen != null ||
+            activeGroupExpenseGroupId != null ||
+            activeMoreScreen != null
+
+        // Single Global Context-Aware FAB Context Resolution
+        val fabContext: GlobalFabContext = when {
+            isAnyModalOrFormOpen -> GlobalFabContext.HIDDEN
+            activeMoreScreen != null -> when (activeMoreScreen!!) {
+                MoreDestination.LEDGER -> GlobalFabContext.LEDGER
+                MoreDestination.FRIENDS -> if (selectedUdharContactId != null) {
+                    GlobalFabContext.FRIEND_DETAIL
+                } else {
+                    GlobalFabContext.FRIENDS
+                }
+                MoreDestination.GROUPS -> if (selectedGroupId != null) {
+                    GlobalFabContext.GROUP_DETAIL
+                } else {
+                    GlobalFabContext.GROUPS
+                }
+                else -> GlobalFabContext.HIDDEN
+            }
+            else -> when (activeTab) {
+                AppTab.HOME -> GlobalFabContext.HOME
+                AppTab.EXPENSE -> GlobalFabContext.EXPENSE
+                AppTab.INCOME -> GlobalFabContext.INCOME
+                AppTab.LEN_DEN -> if (lenDenSegment == "groups") {
+                    if (selectedGroupId != null) GlobalFabContext.GROUP_DETAIL else GlobalFabContext.GROUPS
+                } else {
+                    if (selectedUdharContactId != null) GlobalFabContext.FRIEND_DETAIL else GlobalFabContext.FRIENDS
+                }
+                AppTab.MORE -> GlobalFabContext.MORE
+            }
+        }
+
+        val onGlobalFabClick: () -> Unit = {
+            when (fabContext) {
+                GlobalFabContext.HOME -> showingHomeFabMenu = true
+                GlobalFabContext.EXPENSE -> openEntry(TransactionType.EXPENSE, null, "manual")
+                GlobalFabContext.INCOME -> openEntry(TransactionType.INCOME, null, "manual")
+                GlobalFabContext.FRIENDS -> showingFriendsFabMenu = true
+                GlobalFabContext.FRIEND_DETAIL -> {
+                    lockedUdharContactId = selectedUdharContactId
+                    activeQuickUdharType = UdharTransactionType.LENT
+                }
+                GlobalFabContext.GROUPS -> showingCreateGroupDialog = true
+                GlobalFabContext.GROUP_DETAIL -> {
+                    val gid = selectedGroupId
+                    if (gid != null) {
+                        editingGroupExpense = null
+                        activeGroupExpenseGroupId = gid
+                    }
+                }
+                GlobalFabContext.MORE,
+                GlobalFabContext.LEDGER -> showingMoreFabMenu = true
+                GlobalFabContext.HIDDEN -> Unit
+            }
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -163,12 +257,18 @@ fun RupeeFlowApp(
                 containerColor = tokens.canvas,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                floatingActionButton = {
+                    GlobalContextFab(
+                        context = fabContext,
+                        visible = !isAnyModalOrFormOpen,
+                        onClick = onGlobalFabClick
+                    )
+                },
                 bottomBar = {
                     if (!isWideScreen && !isShowingFullScreen) {
                         HisabKhataBottomBar(
                             activeTab = activeTab,
-                            onSelectTab = { activeTab = it },
-                            onCenterAdd = { showingEntryChooser = true }
+                            onSelectTab = { tab -> activeTab = tab }
                         )
                     }
                 }
@@ -181,19 +281,6 @@ fun RupeeFlowApp(
                     if (isWideScreen && !isShowingFullScreen) {
                         NavigationRail(
                             containerColor = tokens.card,
-                            header = {
-                                FloatingActionButton(
-                                    onClick = { showingEntryChooser = true },
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .padding(vertical = 12.dp)
-                                        .testTag("rail_add_fab")
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = "Quick transaction")
-                                }
-                            },
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .statusBarsPadding()
@@ -228,16 +315,45 @@ fun RupeeFlowApp(
                                 .fillMaxWidth()
                                 .widthIn(max = 840.dp)
                         ) {
+                            val activeGroupForExpense = remember(activeGroupExpenseGroupId, state.groups) {
+                                activeGroupExpenseGroupId?.let { id ->
+                                    state.groups.firstOrNull { it.group.id == id }
+                                }
+                            }
+
                             when {
+                                activeGroupForExpense != null -> {
+                                    AddGroupExpenseScreen(
+                                        summary = activeGroupForExpense,
+                                        categories = state.expenseCategories.map { it.name },
+                                        existingContacts = state.udharContacts.map { it.contact },
+                                        existing = editingGroupExpense,
+                                        currency = state.settings.currency,
+                                        datePattern = state.settings.dateFormat.pattern,
+                                        onAddMember = { viewModel.addGroupMember(it) },
+                                        onSave = { exp, splits ->
+                                            viewModel.saveGroupExpense(exp, splits)
+                                            activeGroupExpenseGroupId = null
+                                            editingGroupExpense = null
+                                        },
+                                        onClose = {
+                                            activeGroupExpenseGroupId = null
+                                            editingGroupExpense = null
+                                        }
+                                    )
+                                }
+
                                 activeEntryScreen == TransactionType.EXPENSE -> {
                                     AddExpenseScreen(
                                         state = state,
                                         editingTransaction = editingTransaction,
+                                        initialCaptureMode = expenseInitialCaptureMode,
                                         onSave = { tx, recurring -> viewModel.saveTransaction(tx, recurring) },
                                         onAddCustomCategory = { viewModel.saveCategory(it) },
                                         onClose = {
                                             activeEntryScreen = null
                                             editingTransaction = null
+                                            expenseInitialCaptureMode = "manual"
                                         }
                                     )
                                 }
@@ -279,8 +395,31 @@ fun RupeeFlowApp(
 
                                         MoreDestination.FRIENDS -> UdharKhataScreen(
                                             state = state,
-                                            initialSegment = "contacts",
-                                            onBack = { activeMoreScreen = null },
+                                            activeSegment = "contacts",
+                                            onSegmentChange = { seg ->
+                                                if (seg == "groups") {
+                                                    selectedUdharContactId = null
+                                                    activeMoreScreen = MoreDestination.GROUPS
+                                                }
+                                            },
+                                            selectedContactId = selectedUdharContactId,
+                                            onSelectContact = { selectedUdharContactId = it },
+                                            selectedGroupId = selectedGroupId,
+                                            onSelectGroup = { selectedGroupId = it },
+                                            onRequestAddFriend = { showingAddFriendDialog = true },
+                                            onRequestCreateGroup = { showingCreateGroupDialog = true },
+                                            onRequestAddGroupExpense = { gid ->
+                                                editingGroupExpense = null
+                                                activeGroupExpenseGroupId = gid
+                                            },
+                                            onRequestEditGroupExpense = { gid, exp ->
+                                                editingGroupExpense = exp
+                                                activeGroupExpenseGroupId = gid
+                                            },
+                                            onBack = {
+                                                selectedUdharContactId = null
+                                                activeMoreScreen = null
+                                            },
                                             onSaveContact = { c, cb -> viewModel.saveUdharContact(c, cb) },
                                             onDeleteContact = { viewModel.deleteUdharContact(it) },
                                             onSaveUdharTransaction = { viewModel.saveUdharTransaction(it) },
@@ -296,8 +435,31 @@ fun RupeeFlowApp(
 
                                         MoreDestination.GROUPS -> UdharKhataScreen(
                                             state = state,
-                                            initialSegment = "groups",
-                                            onBack = { activeMoreScreen = null },
+                                            activeSegment = "groups",
+                                            onSegmentChange = { seg ->
+                                                if (seg == "contacts") {
+                                                    selectedGroupId = null
+                                                    activeMoreScreen = MoreDestination.FRIENDS
+                                                }
+                                            },
+                                            selectedContactId = selectedUdharContactId,
+                                            onSelectContact = { selectedUdharContactId = it },
+                                            selectedGroupId = selectedGroupId,
+                                            onSelectGroup = { selectedGroupId = it },
+                                            onRequestAddFriend = { showingAddFriendDialog = true },
+                                            onRequestCreateGroup = { showingCreateGroupDialog = true },
+                                            onRequestAddGroupExpense = { gid ->
+                                                editingGroupExpense = null
+                                                activeGroupExpenseGroupId = gid
+                                            },
+                                            onRequestEditGroupExpense = { gid, exp ->
+                                                editingGroupExpense = exp
+                                                activeGroupExpenseGroupId = gid
+                                            },
+                                            onBack = {
+                                                selectedGroupId = null
+                                                activeMoreScreen = null
+                                            },
                                             onSaveContact = { c, cb -> viewModel.saveUdharContact(c, cb) },
                                             onDeleteContact = { viewModel.deleteUdharContact(it) },
                                             onSaveUdharTransaction = { viewModel.saveUdharTransaction(it) },
@@ -407,8 +569,17 @@ fun RupeeFlowApp(
                                             onOpenSettings = { activeMoreScreen = MoreDestination.APP_SETTINGS },
                                             onOpenReports = { activeMoreScreen = MoreDestination.REPORTS },
                                             onOpenLedger = { activeMoreScreen = MoreDestination.LEDGER },
-                                            onOpenUdhar = { activeTab = AppTab.LEN_DEN },
+                                            onOpenUdhar = {
+                                                lenDenSegment = "contacts"
+                                                selectedUdharContactId = null
+                                                selectedGroupId = null
+                                                activeTab = AppTab.LEN_DEN
+                                            },
+                                            onOpenRepeats = { activeMoreScreen = MoreDestination.REPEATS },
                                             onOpenAddTransaction = { type -> openEntryByName(type, null) },
+                                            onOpenQuickExpenseMode = { mode ->
+                                                openEntry(TransactionType.EXPENSE, null, mode)
+                                            },
                                             onEditTransaction = { tx -> openEntryByName(tx.type, tx) },
                                             onDeleteTransaction = { viewModel.deleteTransaction(it) },
                                             onSelectDateFilter = { range, s, e ->
@@ -420,21 +591,36 @@ fun RupeeFlowApp(
 
                                         AppTab.EXPENSE -> ExpenseTabScreen(
                                             state = state,
-                                            onAddExpense = { openEntry(TransactionType.EXPENSE, null) },
-                                            onEditExpense = { tx -> openEntry(TransactionType.EXPENSE, tx) },
+                                            onAddExpense = { openEntry(TransactionType.EXPENSE, null, "manual") },
+                                            onEditExpense = { tx -> openEntry(TransactionType.EXPENSE, tx, "manual") },
                                             onDeleteExpense = { viewModel.deleteTransaction(it) }
                                         )
 
                                         AppTab.INCOME -> IncomeTabScreen(
                                             state = state,
-                                            onAddIncome = { openEntry(TransactionType.INCOME, null) },
-                                            onEditIncome = { tx -> openEntry(TransactionType.INCOME, tx) },
+                                            onAddIncome = { openEntry(TransactionType.INCOME, null, "manual") },
+                                            onEditIncome = { tx -> openEntry(TransactionType.INCOME, tx, "manual") },
                                             onDeleteIncome = { viewModel.deleteTransaction(it) }
                                         )
 
                                         AppTab.LEN_DEN -> UdharKhataScreen(
                                             state = state,
-                                            initialSegment = "contacts",
+                                            activeSegment = lenDenSegment,
+                                            onSegmentChange = { seg -> lenDenSegment = seg },
+                                            selectedContactId = selectedUdharContactId,
+                                            onSelectContact = { selectedUdharContactId = it },
+                                            selectedGroupId = selectedGroupId,
+                                            onSelectGroup = { selectedGroupId = it },
+                                            onRequestAddFriend = { showingAddFriendDialog = true },
+                                            onRequestCreateGroup = { showingCreateGroupDialog = true },
+                                            onRequestAddGroupExpense = { gid ->
+                                                editingGroupExpense = null
+                                                activeGroupExpenseGroupId = gid
+                                            },
+                                            onRequestEditGroupExpense = { gid, exp ->
+                                                editingGroupExpense = exp
+                                                activeGroupExpenseGroupId = gid
+                                            },
                                             onBack = null,
                                             onSaveContact = { c, cb -> viewModel.saveUdharContact(c, cb) },
                                             onDeleteContact = { viewModel.deleteUdharContact(it) },
@@ -451,7 +637,14 @@ fun RupeeFlowApp(
 
                                         AppTab.MORE -> MoreScreen(
                                             state = state,
-                                            onNavigate = { dest -> activeMoreScreen = dest }
+                                            onNavigate = { dest ->
+                                                if (dest == MoreDestination.FRIENDS) {
+                                                    selectedUdharContactId = null
+                                                } else if (dest == MoreDestination.GROUPS) {
+                                                    selectedGroupId = null
+                                                }
+                                                activeMoreScreen = dest
+                                            }
                                         )
                                     }
                                 }
@@ -461,23 +654,75 @@ fun RupeeFlowApp(
                 }
             }
 
-            if (showingEntryChooser) {
-                AddEntryChooserSheet(
-                    onAddExpense = { openEntry(TransactionType.EXPENSE, null) },
-                    onAddIncome = { openEntry(TransactionType.INCOME, null) },
-                    onAddUdharLent = { activeQuickUdharType = UdharTransactionType.LENT },
-                    onAddUdharBorrowed = { activeQuickUdharType = UdharTransactionType.BORROWED },
-                    onRecordPaymentReceived = { activeQuickUdharType = UdharTransactionType.PAYMENT_RECEIVED },
-                    onRecordPaymentGiven = { activeQuickUdharType = UdharTransactionType.PAYMENT_GIVEN },
-                    onDismiss = { showingEntryChooser = false }
+            // Context-Aware Quick-Action Bottom Sheets
+            if (showingHomeFabMenu) {
+                HomeQuickActionSheet(
+                    onAddExpense = { openEntry(TransactionType.EXPENSE, null, "manual") },
+                    onAddIncome = { openEntry(TransactionType.INCOME, null, "manual") },
+                    onAddLenDen = {
+                        lockedUdharContactId = null
+                        activeQuickUdharType = UdharTransactionType.LENT
+                    },
+                    onDismiss = { showingHomeFabMenu = false }
                 )
             }
 
+            if (showingFriendsFabMenu) {
+                FriendsQuickActionSheet(
+                    onAddFriend = { showingAddFriendDialog = true },
+                    onAddLenDen = {
+                        lockedUdharContactId = null
+                        activeQuickUdharType = UdharTransactionType.LENT
+                    },
+                    onDismiss = { showingFriendsFabMenu = false }
+                )
+            }
+
+            if (showingMoreFabMenu) {
+                MoreQuickActionSheet(
+                    onAddExpense = { openEntry(TransactionType.EXPENSE, null, "manual") },
+                    onAddIncome = { openEntry(TransactionType.INCOME, null, "manual") },
+                    onAddLenDen = {
+                        lockedUdharContactId = null
+                        activeQuickUdharType = UdharTransactionType.LENT
+                    },
+                    onCreateGroup = { showingCreateGroupDialog = true },
+                    onDismiss = { showingMoreFabMenu = false }
+                )
+            }
+
+            // Global Add Friend Dialog
+            if (showingAddFriendDialog) {
+                UdharContactEditorDialog(
+                    existing = null,
+                    onSave = { contact ->
+                        viewModel.saveUdharContact(contact, null)
+                        showingAddFriendDialog = false
+                    },
+                    onDismiss = { showingAddFriendDialog = false }
+                )
+            }
+
+            // Global Create New Group Dialog
+            if (showingCreateGroupDialog) {
+                CreateEditGroupDialog(
+                    existingGroup = null,
+                    existingContacts = state.udharContacts.map { it.contact },
+                    currentUserName = state.settings.userName.ifBlank { "You" },
+                    onSave = { grp, members ->
+                        viewModel.saveGroup(grp, members, null)
+                        showingCreateGroupDialog = false
+                    },
+                    onDismiss = { showingCreateGroupDialog = false }
+                )
+            }
+
+            // Global Add Len-Den Transaction Dialog
             activeQuickUdharType?.let { udharType ->
                 UdharTransactionEditorDialog(
                     initialType = udharType,
                     contacts = state.udharContacts.map { it.contact },
-                    lockedContactId = null,
+                    lockedContactId = lockedUdharContactId,
                     existing = null,
                     currency = state.settings.currency,
                     datePattern = state.settings.dateFormat.pattern,
@@ -487,8 +732,12 @@ fun RupeeFlowApp(
                     onSave = { tx ->
                         viewModel.saveUdharTransaction(tx)
                         activeQuickUdharType = null
+                        lockedUdharContactId = null
                     },
-                    onDismiss = { activeQuickUdharType = null }
+                    onDismiss = {
+                        activeQuickUdharType = null
+                        lockedUdharContactId = null
+                    }
                 )
             }
 
@@ -503,88 +752,40 @@ fun RupeeFlowApp(
 }
 
 /**
- * Redesigned Bottom Navigation:
- * Home | Expense | Income | (+) | Len-Den | More
+ * Clean 5-Tab Bottom Navigation:
+ * Home | Expense | Income | Len-Den | More
+ * (Primary creation is handled by the Global Context-Aware Orange (+) FAB above.)
  */
 @Composable
 private fun HisabKhataBottomBar(
     activeTab: AppTab,
-    onSelectTab: (AppTab) -> Unit,
-    onCenterAdd: () -> Unit
+    onSelectTab: (AppTab) -> Unit
 ) {
     val tokens = RupeeFlowThemeTokens.colors
     Surface(
         color = tokens.card,
-        tonalElevation = 4.dp,
+        tonalElevation = 2.dp,
         shadowElevation = 10.dp,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        border = BorderStroke(1.dp, tokens.border.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomTabItem(
-                tab = AppTab.HOME,
-                selected = activeTab == AppTab.HOME,
-                onClick = { onSelectTab(AppTab.HOME) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                tab = AppTab.EXPENSE,
-                selected = activeTab == AppTab.EXPENSE,
-                onClick = { onSelectTab(AppTab.EXPENSE) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                tab = AppTab.INCOME,
-                selected = activeTab == AppTab.INCOME,
-                onClick = { onSelectTab(AppTab.INCOME) },
-                modifier = Modifier.weight(1f)
-            )
-
-            // Prominent Emerald Floating (+) Quick Transaction Button
-            Box(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable { onCenterAdd() }
-                        .testTag("bottom_add_button"),
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    shadowElevation = 5.dp
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = "Quick transaction menu",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+            AppTab.entries.forEach { tab ->
+                BottomTabItem(
+                    tab = tab,
+                    selected = activeTab == tab,
+                    onClick = { onSelectTab(tab) },
+                    modifier = Modifier.weight(1f)
+                )
             }
-
-            BottomTabItem(
-                tab = AppTab.LEN_DEN,
-                selected = activeTab == AppTab.LEN_DEN,
-                onClick = { onSelectTab(AppTab.LEN_DEN) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                tab = AppTab.MORE,
-                selected = activeTab == AppTab.MORE,
-                onClick = { onSelectTab(AppTab.MORE) },
-                modifier = Modifier.weight(1f)
-            )
         }
     }
 }
@@ -599,8 +800,8 @@ private fun BottomTabItem(
     val tokens = RupeeFlowThemeTokens.colors
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .padding(vertical = 4.dp)
             .testTag("nav_tab_${tab.route}"),
@@ -610,20 +811,20 @@ private fun BottomTabItem(
         Box(
             modifier = Modifier
                 .clip(CircleShape)
-                .background(if (selected) tokens.mintChipBg else Color.Transparent)
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .background(if (selected) tokens.accentChipBg else Color.Transparent)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
             Icon(
                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                 contentDescription = tab.label,
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
         Text(
             text = tab.label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

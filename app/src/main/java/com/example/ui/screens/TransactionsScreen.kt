@@ -190,11 +190,27 @@ fun TransactionsScreen(
         filteredTransactions.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amount }
     }
 
+    // Chronological running balance map starting from total opening balances
+    val runningBalanceByTxId = remember(state.allTransactions, state.accounts) {
+        var running = state.accounts.sumOf { it.account.openingBalance }
+        val result = HashMap<Long, Double>(state.allTransactions.size)
+        state.allTransactions
+            .sortedWith(compareBy<TransactionEntity> { it.dateMillis }.thenBy { it.id })
+            .forEach { t ->
+                when (t.type) {
+                    TransactionType.INCOME.name -> running += t.amount
+                    TransactionType.EXPENSE.name -> running -= t.amount
+                }
+                result[t.id] = running
+            }
+        result
+    }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header with Back, Sort & Export
@@ -676,6 +692,7 @@ fun TransactionsScreen(
                             categoryName = tx.categoryId?.let { state.categoryMap[it]?.name } ?: "Other",
                             iconName = tx.categoryId?.let { state.categoryMap[it]?.iconName } ?: "Category",
                             accountName = state.accountMap[tx.accountId]?.name ?: "Account",
+                            runningBalance = runningBalanceByTxId[tx.id],
                             currency = currency,
                             datePattern = datePattern,
                             onEdit = { onEditTransaction(tx) },
@@ -738,6 +755,7 @@ private fun LedgerRegisterItemCard(
     categoryName: String,
     iconName: String,
     accountName: String,
+    runningBalance: Double?,
     currency: com.example.data.model.CurrencyOption,
     datePattern: String,
     onEdit: () -> Unit,
@@ -765,7 +783,7 @@ private fun LedgerRegisterItemCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(if (isIncome) tokens.mintSoftSurface else tokens.pill),
+                    .background(if (isIncome) tokens.mintSoftSurface else tokens.accentSoft),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -783,7 +801,7 @@ private fun LedgerRegisterItemCard(
                 ) {
                     Text(
                         text = tx.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -793,7 +811,7 @@ private fun LedgerRegisterItemCard(
                     }
                 }
                 Text(
-                    text = "${DateUtils.formatDate(tx.dateMillis, datePattern)} • $categoryName",
+                    text = "#TX-${tx.id} • ${DateUtils.formatDate(tx.dateMillis, datePattern)} • $categoryName",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -814,6 +832,13 @@ private fun LedgerRegisterItemCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = amtColor
                 )
+                if (runningBalance != null) {
+                    Text(
+                        text = "Bal ${CurrencyFormatter.formatCompact(runningBalance, currency)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Row {
                     IconButton(onClick = onDuplicate, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(16.dp))

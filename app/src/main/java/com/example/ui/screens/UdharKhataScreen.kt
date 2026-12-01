@@ -55,10 +55,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.local.ExpenseGroupEntity
 import com.example.data.local.GroupExpenseEntity
 import com.example.data.local.GroupExpenseSplitEntity
@@ -75,6 +77,7 @@ import com.example.ui.components.SegmentTabItem
 import com.example.ui.theme.RupeeFlowThemeTokens
 import com.example.util.CurrencyFormatter
 import com.example.util.DateUtils
+import com.example.util.GroupExpenseWithSplits
 import com.example.util.UdharBalanceStatus
 import com.example.util.UdharContactSummary
 import com.example.viewmodel.RupeeFlowUiState
@@ -84,7 +87,16 @@ import kotlin.math.abs
 @Composable
 fun UdharKhataScreen(
     state: RupeeFlowUiState,
-    initialSegment: String = "contacts",
+    activeSegment: String,
+    onSegmentChange: (String) -> Unit,
+    selectedContactId: Long?,
+    onSelectContact: (Long?) -> Unit,
+    selectedGroupId: Long?,
+    onSelectGroup: (Long?) -> Unit,
+    onRequestAddFriend: () -> Unit,
+    onRequestCreateGroup: () -> Unit,
+    onRequestAddGroupExpense: (Long) -> Unit,
+    onRequestEditGroupExpense: (Long, GroupExpenseWithSplits) -> Unit,
     onBack: (() -> Unit)? = null,
     onSaveContact: (UdharContactEntity, ((Long) -> Unit)?) -> Unit,
     onDeleteContact: (Long) -> Unit,
@@ -106,14 +118,8 @@ fun UdharKhataScreen(
     val tokens = RupeeFlowThemeTokens.colors
     val currency = state.settings.currency
 
-    var activeSegment by remember(initialSegment) { mutableStateOf(initialSegment) }
-    var selectedContactId by remember { mutableStateOf<Long?>(null) }
-    var selectedGroupId by remember { mutableStateOf<Long?>(null) }
-
     var searchQuery by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf<UdharBalanceStatus?>(null) }
-    var showAddContactDialog by remember { mutableStateOf(false) }
-    var editingContact by remember { mutableStateOf<UdharContactEntity?>(null) }
 
     val activeContactSummary = remember(selectedContactId, state.udharContacts) {
         selectedContactId?.let { id -> state.udharContacts.firstOrNull { it.contact.id == id } }
@@ -128,11 +134,11 @@ fun UdharKhataScreen(
             allContacts = state.udharContacts.map { it.contact },
             currency = currency,
             datePattern = state.settings.dateFormat.pattern,
-            onBack = { selectedContactId = null },
+            onBack = { onSelectContact(null) },
             onSaveContact = { c -> onSaveContact(c, null) },
             onDeleteContact = { id ->
                 onDeleteContact(id)
-                selectedContactId = null
+                onSelectContact(null)
             },
             onSaveTransaction = onSaveUdharTransaction,
             onDeleteTransaction = onDeleteUdharTransaction,
@@ -146,13 +152,15 @@ fun UdharKhataScreen(
         GroupDetailScreen(
             summary = activeGroupSummary,
             state = state,
-            onBack = { selectedGroupId = null },
+            onBack = { onSelectGroup(null) },
+            onRequestAddExpense = { onRequestAddGroupExpense(activeGroupSummary.group.id) },
+            onRequestEditExpense = { exp -> onRequestEditGroupExpense(activeGroupSummary.group.id, exp) },
             onSaveGroup = onSaveGroup,
             onAddMember = onAddGroupMember,
             onDeleteMember = onDeleteGroupMember,
             onDeleteGroup = { id ->
                 onDeleteGroup(id)
-                selectedGroupId = null
+                onSelectGroup(null)
             },
             onSaveExpense = onSaveGroupExpense,
             onDeleteExpense = onDeleteGroupExpense,
@@ -179,7 +187,7 @@ fun UdharKhataScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Header
@@ -202,7 +210,8 @@ fun UdharKhataScreen(
                                 .clickable { onBack() }
                                 .testTag("udhar_back_button"),
                             shape = CircleShape,
-                            color = tokens.pill
+                            color = tokens.card,
+                            border = BorderStroke(1.dp, tokens.border)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
@@ -211,46 +220,31 @@ fun UdharKhataScreen(
                     }
                     Column {
                         Text(
-                            text = if (activeSegment == "groups") "Groups & Splits" else "Len-Den (Udhar Khata)",
-                            style = MaterialTheme.typography.headlineMedium,
+                            text = if (activeSegment == "groups") "Groups" else "Len-Den",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (activeSegment == "groups") "${state.groups.size} group(s)" else "${state.udharContacts.size} contact(s)",
+                            text = if (activeSegment == "groups") "${state.groups.size} group(s)" else "${state.udharContacts.size} friend(s)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-
-                if (activeSegment == "contacts") {
-                    Button(
-                        onClick = {
-                            editingContact = null
-                            showAddContactDialog = true
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("add_udhar_contact_button")
-                    ) {
-                        Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Add")
-                    }
-                }
             }
         }
 
-        // Top Segmented Switcher: Contacts (Udhar) | Groups
+        // Top Segmented Switcher: Friends | Groups
         item {
             RupeeFlowSegmentedTabs(
                 items = listOf(
-                    SegmentTabItem("contacts", "Udhar Contacts", Icons.Filled.Person),
+                    SegmentTabItem("contacts", "Friends", Icons.Filled.Person),
                     SegmentTabItem("groups", "Groups", Icons.Filled.Groups)
                 ),
                 selectedId = activeSegment,
-                onSelect = { activeSegment = it }
+                onSelect = onSegmentChange
             )
         }
 
@@ -415,13 +409,10 @@ fun UdharKhataScreen(
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.PersonAdd,
-                        title = if (state.udharContacts.isEmpty()) "No Udhar contacts yet" else "No matching contacts",
-                        subtitle = "Add a friend manually or import from phone contacts to track money lent, borrowed, and partial repayments.",
-                        actionLabel = "Add Contact",
-                        onAction = {
-                            editingContact = null
-                            showAddContactDialog = true
-                        }
+                        title = if (state.udharContacts.isEmpty()) "No friends added yet" else "No matching friends",
+                        subtitle = "Tap + to add a friend manually or import from phone contacts to track money lent, borrowed, and repayments.",
+                        actionLabel = "Add Friend",
+                        onAction = onRequestAddFriend
                     )
                 }
             } else {
@@ -429,31 +420,20 @@ fun UdharKhataScreen(
                     UdharContactCard(
                         summary = summary,
                         currency = currency,
-                        onClick = { selectedContactId = summary.contact.id }
+                        onClick = { onSelectContact(summary.contact.id) }
                     )
                 }
             }
         } else {
-            // Groups Section inside Udhar Khata
+            // Groups Section inside Len-Den
             item {
                 GroupsContent(
                     state = state,
-                    onOpenGroup = { selectedGroupId = it },
-                    onSaveGroup = onSaveGroup
+                    onOpenGroup = onSelectGroup,
+                    onRequestCreateGroup = onRequestCreateGroup
                 )
             }
         }
-    }
-
-    if (showAddContactDialog) {
-        UdharContactEditorDialog(
-            existing = editingContact,
-            onSave = { contact ->
-                onSaveContact(contact, null)
-                showAddContactDialog = false
-            },
-            onDismiss = { showAddContactDialog = false }
-        )
     }
 }
 
@@ -509,16 +489,25 @@ private fun UdharContactCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .clip(CircleShape)
                         .background(badgeBg),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = badgeFg
-                    )
+                    if (summary.contact.photoUri.isNotBlank()) {
+                        AsyncImage(
+                            model = summary.contact.photoUri,
+                            contentDescription = summary.contact.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = badgeFg
+                        )
+                    }
                 }
                 Column {
                     Text(
@@ -599,11 +588,17 @@ fun UdharContactDetailScreen(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Header with Edit / Delete Contact
+        // Top Header with Profile Photo, Edit / Delete Contact
         item {
+            val initials = summary.contact.name.trim()
+                .split(" ")
+                .filter { it.isNotEmpty() }
+                .take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifEmpty { "?" }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -621,16 +616,39 @@ fun UdharContactDetailScreen(
                             .clickable { onBack() }
                             .testTag("udhar_detail_back_button"),
                         shape = CircleShape,
-                        color = tokens.pill
+                        color = tokens.card,
+                        border = BorderStroke(1.dp, tokens.border)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                         }
                     }
-                    Column {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(statusBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (summary.contact.photoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = summary.contact.photoUri,
+                                contentDescription = summary.contact.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text(
+                                text = initials,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = statusFg
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = summary.contact.name,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

@@ -8,9 +8,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,12 +24,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,12 +52,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.example.data.local.UdharContactEntity
 import com.example.data.local.UdharTransactionEntity
 import com.example.data.model.CurrencyOption
@@ -79,6 +88,19 @@ internal fun extractContactNameAndPhone(context: Context, uri: Uri): Pair<String
     }.getOrNull()
 }
 
+private enum class FriendTxIntent(
+    val label: String,
+    val accountingType: UdharTransactionType,
+    val defaultNote: String
+) {
+    YOU_GAVE("You Gave Money", UdharTransactionType.LENT, ""),
+    YOU_RECEIVED("You Received Money", UdharTransactionType.PAYMENT_RECEIVED, ""),
+    FRIEND_GAVE("Friend Gave Money", UdharTransactionType.BORROWED, ""),
+    YOU_PAID_BEHALF("Paid on Friend's Behalf", UdharTransactionType.LENT, "Paid on behalf of friend"),
+    FRIEND_PAID_BEHALF("Friend Paid for You", UdharTransactionType.BORROWED, "Friend paid on my behalf"),
+    YOU_PAID_BACK("You Paid Back", UdharTransactionType.PAYMENT_GIVEN, "")
+}
+
 @Composable
 fun UdharContactEditorDialog(
     existing: UdharContactEntity?,
@@ -86,10 +108,18 @@ fun UdharContactEditorDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val tokens = RupeeFlowThemeTokens.colors
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var phone by remember { mutableStateOf(existing?.phoneNumber ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var photoUri by remember { mutableStateOf(existing?.photoUri ?: "") }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) photoUri = uri.toString()
+    }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -132,12 +162,65 @@ fun UdharContactEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add Friend / Contact" else "Edit Contact") },
+        title = { Text(if (existing == null) "Add Friend" else "Edit Friend") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Optional Profile Photo Picker
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentSoft)
+                            .clickable {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (photoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = photoUri,
+                                contentDescription = "Friend profile photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(56.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (photoUri.isBlank()) "Profile Photo" else "Change Photo")
+                        }
+                        if (photoUri.isNotBlank()) {
+                            TextButton(onClick = { photoUri = "" }) { Text("Remove Photo") }
+                        }
+                    }
+                }
+
                 if (existing == null) {
                     OutlinedButton(
                         onClick = { launchPhoneContacts() },
@@ -162,7 +245,7 @@ fun UdharContactEditorDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Name *") },
+                    label = { Text("Friend Name *") },
                     placeholder = { Text("e.g., Aarav, Priya, Rohan") },
                     singleLine = true,
                     modifier = Modifier
@@ -198,11 +281,13 @@ fun UdharContactEditorDialog(
                             existing?.copy(
                                 name = trimmed,
                                 phoneNumber = phone.trim(),
-                                notes = notes.trim()
+                                notes = notes.trim(),
+                                photoUri = photoUri
                             ) ?: UdharContactEntity(
                                 name = trimmed,
                                 phoneNumber = phone.trim(),
-                                notes = notes.trim()
+                                notes = notes.trim(),
+                                photoUri = photoUri
                             )
                         )
                     }
@@ -210,7 +295,7 @@ fun UdharContactEditorDialog(
                 enabled = name.trim().isNotEmpty(),
                 modifier = Modifier.testTag("save_udhar_contact_button")
             ) {
-                Text("Save Contact")
+                Text("Save Friend")
             }
         },
         dismissButton = {
@@ -232,12 +317,26 @@ fun UdharTransactionEditorDialog(
     onDismiss: () -> Unit
 ) {
     val tokens = RupeeFlowThemeTokens.colors
-    var selectedType by remember {
-        mutableStateOf(
-            existing?.let { e -> UdharTransactionType.entries.firstOrNull { it.name == e.type } }
-                ?: initialType
-        )
+    var selectedIntent by remember {
+        val initial = existing?.let { e ->
+            when (e.type) {
+                UdharTransactionType.LENT.name ->
+                    if (e.notes.contains("behalf", ignoreCase = true)) FriendTxIntent.YOU_PAID_BEHALF else FriendTxIntent.YOU_GAVE
+                UdharTransactionType.PAYMENT_RECEIVED.name -> FriendTxIntent.YOU_RECEIVED
+                UdharTransactionType.BORROWED.name ->
+                    if (e.notes.contains("behalf", ignoreCase = true)) FriendTxIntent.FRIEND_PAID_BEHALF else FriendTxIntent.FRIEND_GAVE
+                UdharTransactionType.PAYMENT_GIVEN.name -> FriendTxIntent.YOU_PAID_BACK
+                else -> FriendTxIntent.YOU_GAVE
+            }
+        } ?: when (initialType) {
+            UdharTransactionType.LENT -> FriendTxIntent.YOU_GAVE
+            UdharTransactionType.PAYMENT_RECEIVED -> FriendTxIntent.YOU_RECEIVED
+            UdharTransactionType.BORROWED -> FriendTxIntent.FRIEND_GAVE
+            UdharTransactionType.PAYMENT_GIVEN -> FriendTxIntent.YOU_PAID_BACK
+        }
+        mutableStateOf(initial)
     }
+
     var selectedContactId by remember {
         mutableStateOf(existing?.contactId ?: lockedContactId ?: contacts.firstOrNull()?.id)
     }
@@ -262,10 +361,7 @@ fun UdharTransactionEditorDialog(
     val amountVal = amountText.toDoubleOrNull() ?: 0.0
     val canSave = amountVal > 0.0 && selectedContactId != null
 
-    val titleText = when {
-        existing != null -> "Edit ${selectedType.label}"
-        else -> selectedType.label
-    }
+    val titleText = if (existing != null) "Edit Len-Den Entry" else "Add Len-Den Transaction"
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -275,30 +371,33 @@ fun UdharTransactionEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Transaction Type chips
-                Text("Entry Type", style = MaterialTheme.typography.labelMedium)
+                Text("Transaction Type", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(UdharTransactionType.entries) { ut ->
+                    items(FriendTxIntent.entries) { intent ->
                         FilterChip(
-                            selected = selectedType == ut,
-                            onClick = { selectedType = ut },
-                            label = { Text(ut.shortLabel) }
+                            selected = selectedIntent == intent,
+                            onClick = {
+                                selectedIntent = intent
+                                if (notes.isBlank() && intent.defaultNote.isNotBlank()) {
+                                    notes = intent.defaultNote
+                                }
+                            },
+                            label = { Text(intent.label) }
                         )
                     }
                 }
 
-                // Contact selector (unless locked to a specific contact)
                 if (lockedContactId == null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Person / Friend", style = MaterialTheme.typography.labelMedium)
+                        Text("Friend / Person", style = MaterialTheme.typography.labelMedium)
                         TextButton(onClick = { showInlineNewContact = true }) {
                             Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("New Person")
+                            Text("New Friend")
                         }
                     }
 
@@ -309,7 +408,7 @@ fun UdharTransactionEditorDialog(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Add Friend / Contact First")
+                            Text("Add Friend First")
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -324,7 +423,6 @@ fun UdharTransactionEditorDialog(
                     }
                 }
 
-                // Amount input + quick chips
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { raw ->
@@ -361,7 +459,6 @@ fun UdharTransactionEditorDialog(
                     }
                 }
 
-                // Date Picker Row
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -383,7 +480,6 @@ fun UdharTransactionEditorDialog(
                     }
                 }
 
-                // Payment Mode
                 Text("Payment Mode", style = MaterialTheme.typography.labelMedium)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(PaymentMethod.standardOptions) { pm ->
@@ -410,21 +506,22 @@ fun UdharTransactionEditorDialog(
                 onClick = {
                     val cId = selectedContactId
                     if (cId != null && amountVal > 0.0) {
+                        val finalNotes = notes.trim().ifBlank { selectedIntent.defaultNote }
                         onSave(
                             existing?.copy(
                                 contactId = cId,
-                                type = selectedType.name,
+                                type = selectedIntent.accountingType.name,
                                 amount = amountVal,
                                 dateMillis = dateMillis,
                                 paymentMethod = paymentMethod.name,
-                                notes = notes.trim()
+                                notes = finalNotes
                             ) ?: UdharTransactionEntity(
                                 contactId = cId,
-                                type = selectedType.name,
+                                type = selectedIntent.accountingType.name,
                                 amount = amountVal,
                                 dateMillis = dateMillis,
                                 paymentMethod = paymentMethod.name,
-                                notes = notes.trim()
+                                notes = finalNotes
                             )
                         )
                     }

@@ -24,7 +24,7 @@ import com.example.data.model.TransactionType
         GroupExpenseEntity::class,
         GroupExpenseSplitEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class RupeeFlowDatabase : RoomDatabase() {
@@ -128,6 +128,13 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `udhar_contacts` ADD COLUMN `photoUri` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `expense_groups` ADD COLUMN `photoUri` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): RupeeFlowDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -135,8 +142,7 @@ abstract class RupeeFlowDatabase : RoomDatabase() {
                     RupeeFlowDatabase::class.java,
                     "rupeeflow_finance.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

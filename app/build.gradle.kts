@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.StringReader
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -6,6 +8,29 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+val versionPropsText = providers.fileContents(
+  rootProject.layout.projectDirectory.file("version.properties")
+).asText.orNull.orEmpty()
+val versionProps = Properties().apply {
+  if (versionPropsText.isNotBlank()) {
+    load(StringReader(versionPropsText))
+  }
+}
+val baseVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 2
+val baseVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "1.1.0"
+val ciBuildNumber = (
+  providers.environmentVariable("GITHUB_RUN_NUMBER").orNull
+    ?: providers.environmentVariable("BUILD_NUMBER").orNull
+)?.trim()?.toIntOrNull()
+val overrideVersionCode = providers.gradleProperty("APP_VERSION_CODE").orNull?.trim()?.toIntOrNull()
+val resolvedVersionCode = overrideVersionCode
+  ?: if (ciBuildNumber != null) baseVersionCode + ciBuildNumber else baseVersionCode
+val resolvedVersionName = if (ciBuildNumber != null && overrideVersionCode == null) {
+  "$baseVersionName.$ciBuildNumber"
+} else {
+  baseVersionName
 }
 
 android {
@@ -16,8 +41,8 @@ android {
     applicationId = "com.hisabkhataai.hamiflab"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

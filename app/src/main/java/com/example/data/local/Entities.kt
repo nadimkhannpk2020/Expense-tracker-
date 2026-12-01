@@ -109,6 +109,7 @@ data class UdharContactEntity(
     val name: String,
     val phoneNumber: String = "",
     val notes: String = "",
+    val photoUri: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -132,6 +133,7 @@ data class ExpenseGroupEntity(
     val name: String,
     val iconName: String = "Groups",
     val description: String = "",
+    val photoUri: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 

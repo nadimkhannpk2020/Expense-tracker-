@@ -564,6 +564,7 @@ class FinanceRepository(
                         put("name", c.name)
                         put("phoneNumber", c.phoneNumber)
                         put("notes", c.notes)
+                        put("photoUri", c.photoUri)
                         put("createdAt", c.createdAt)
                     })
                 }
@@ -591,6 +592,7 @@ class FinanceRepository(
                         put("name", g.name)
                         put("iconName", g.iconName)
                         put("description", g.description)
+                        put("photoUri", g.photoUri)
                         put("createdAt", g.createdAt)
                     })
                 }
@@ -782,6 +784,7 @@ class FinanceRepository(
                     name = o.getString("name"),
                     phoneNumber = o.optString("phoneNumber", ""),
                     notes = o.optString("notes", ""),
+                    photoUri = o.optString("photoUri", ""),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }
@@ -813,6 +816,7 @@ class FinanceRepository(
                     name = o.getString("name"),
                     iconName = o.optString("iconName", "Groups"),
                     description = o.optString("description", ""),
+                    photoUri = o.optString("photoUri", ""),
                     createdAt = o.optLong("createdAt", System.currentTimeMillis())
                 )
             }

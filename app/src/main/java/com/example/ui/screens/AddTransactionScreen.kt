@@ -88,6 +88,7 @@ import com.example.viewmodel.RupeeFlowUiState
 fun AddExpenseScreen(
     state: RupeeFlowUiState,
     editingTransaction: TransactionEntity?,
+    initialCaptureMode: String = "manual",
     onSave: (TransactionEntity, RecurringRuleEntity?) -> Unit,
     onAddCustomCategory: (CategoryEntity) -> Unit,
     onClose: () -> Unit,
@@ -99,7 +100,7 @@ fun AddExpenseScreen(
     val currency = state.settings.currency
     val expenseCategories = state.expenseCategories
 
-    var captureMode by remember { mutableStateOf("manual") }
+    var captureMode by remember(initialCaptureMode) { mutableStateOf(initialCaptureMode) }
     var amountText by remember(editingTransaction) {
         mutableStateOf(
             editingTransaction?.amount?.let {

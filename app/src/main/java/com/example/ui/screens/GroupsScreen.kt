@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,13 +43,20 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,30 +68,30 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.example.data.local.ExpenseGroupEntity
 import com.example.data.local.GroupExpenseEntity
 import com.example.data.local.GroupExpenseSplitEntity
 import com.example.data.local.GroupMemberEntity
 import com.example.data.local.UdharContactEntity
-import com.example.data.model.CurrencyOption
 import com.example.data.model.GroupSplitMethod
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.RupeeFlowCard
-import com.example.ui.components.RupeeFlowDatePickerDialog
 import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.RupeeFlowThemeTokens
 import com.example.util.CurrencyFormatter
@@ -87,23 +101,92 @@ import com.example.util.GroupSettlementSuggestion
 import com.example.util.GroupSummary
 import com.example.util.UdharAndGroupCalculator
 import com.example.viewmodel.RupeeFlowUiState
+import java.util.Locale
 import kotlin.math.abs
 
 private val GROUP_ICON_OPTIONS = listOf(
     "Groups", "Flight", "Home", "Restaurant", "Celebration", "Work", "ShoppingBag", "DirectionsTransit"
 )
 
+private val GROUP_TEMPLATES = listOf(
+    "Goa Trip" to "Flight",
+    "Friends Trip" to "DirectionsTransit",
+    "Office Party" to "Celebration",
+    "Family Expenses" to "Home",
+    "Room Expenses" to "Home"
+)
+
+private enum class GroupSortMode(val label: String) {
+    RECENT_ACTIVITY("Recent Activity"),
+    HIGHEST_AMOUNT("Highest Amount"),
+    LOWEST_AMOUNT("Lowest Amount")
+}
+
+private enum class GroupHistoryFilter(val label: String) {
+    ALL("All"),
+    EXPENSES("Expenses"),
+    SETTLEMENTS("Settlements")
+}
+
+private fun currentUserNetBalance(gs: GroupSummary): Double {
+    val me = gs.memberBalances.firstOrNull { it.member.isCurrentUser }
+        ?: gs.memberBalances.firstOrNull()
+    return me?.netBalance ?: 0.0
+}
+
 @Composable
 fun GroupsContent(
     state: RupeeFlowUiState,
     onOpenGroup: (Long) -> Unit,
-    onSaveGroup: (ExpenseGroupEntity, List<GroupMemberEntity>, ((Long) -> Unit)?) -> Unit
+    onRequestCreateGroup: () -> Unit
 ) {
     val tokens = RupeeFlowThemeTokens.colors
     val currency = state.settings.currency
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(GroupSortMode.RECENT_ACTIVITY) }
+    var showSortMenu by remember { mutableStateOf(false) }
+
+    // Aggregate Total You Get & Total You Pay across all groups
+    val totalYouGetAcrossGroups = remember(state.groups) {
+        UdharAndGroupCalculator.round2(
+            state.groups.sumOf { gs ->
+                val net = currentUserNetBalance(gs)
+                if (net > 0.005) net else 0.0
+            }
+        )
+    }
+    val totalYouPayAcrossGroups = remember(state.groups) {
+        UdharAndGroupCalculator.round2(
+            state.groups.sumOf { gs ->
+                val net = currentUserNetBalance(gs)
+                if (net < -0.005) abs(net) else 0.0
+            }
+        )
+    }
+
+    val displayedGroups = remember(state.groups, searchQuery, sortMode) {
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        val filtered = if (q.isEmpty()) {
+            state.groups
+        } else {
+            state.groups.filter { gs ->
+                gs.group.name.lowercase(Locale.getDefault()).contains(q) ||
+                    gs.group.description.lowercase(Locale.getDefault()).contains(q) ||
+                    gs.members.any { it.name.lowercase(Locale.getDefault()).contains(q) }
+            }
+        }
+        when (sortMode) {
+            GroupSortMode.RECENT_ACTIVITY -> filtered.sortedByDescending { gs ->
+                gs.expenses.maxOfOrNull { it.expense.dateMillis } ?: gs.group.createdAt
+            }
+            GroupSortMode.HIGHEST_AMOUNT -> filtered.sortedByDescending { it.totalGroupExpense }
+            GroupSortMode.LOWEST_AMOUNT -> filtered.sortedBy { it.totalGroupExpense }
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Heading + Sort
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,43 +194,173 @@ fun GroupsContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Shared Expense Groups",
-                    style = MaterialTheme.typography.titleLarge,
+                    text = "Groups",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Trips, Roommates, Events & Office lunches",
+                    text = "Trips, flatmates, office & shared splits",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Button(
-                onClick = { showCreateGroupDialog = true },
-                shape = CircleShape,
-                modifier = Modifier.testTag("create_group_button")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("New Group")
+            Box {
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(CircleShape)
+                        .clickable { showSortMenu = true }
+                        .testTag("groups_sort_button"),
+                    shape = CircleShape,
+                    color = tokens.card,
+                    border = BorderStroke(1.dp, tokens.border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Sort, contentDescription = "Sort groups", modifier = Modifier.size(16.dp))
+                        Text(
+                            text = sortMode.label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showSortMenu,
+                    onDismissRequest = { showSortMenu = false }
+                ) {
+                    GroupSortMode.entries.forEach { mode ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = mode.label,
+                                    fontWeight = if (sortMode == mode) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                sortMode = mode
+                                showSortMenu = false
+                            }
+                        )
+                    }
+                }
             }
         }
 
-        if (state.groups.isEmpty()) {
+        // Overall Group Summary Strip: Total You Get & Total You Pay
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.mintSoftSurface,
+                border = BorderStroke(1.dp, tokens.positive.copy(alpha = 0.2f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "TOTAL YOU GET",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.positive
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = CurrencyFormatter.format(totalYouGetAcrossGroups, currency),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = tokens.positive,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(18.dp),
+                color = tokens.negativeSoft,
+                border = BorderStroke(1.dp, tokens.negative.copy(alpha = 0.2f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "TOTAL YOU PAY",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tokens.negative
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = CurrencyFormatter.format(totalYouPayAcrossGroups, currency),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = tokens.negative,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Search Bar
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search groups or members...") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("groups_search_input")
+        )
+
+        if (displayedGroups.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Filled.Groups,
-                title = "No expense groups yet",
-                subtitle = "Create a group for a trip, flatmates, or party to split bills equally, by custom amounts, or percentages with automatic settlement.",
-                actionLabel = "Create First Group",
-                onAction = { showCreateGroupDialog = true }
+                title = if (state.groups.isEmpty()) "No expense groups yet" else "No matching groups",
+                subtitle = if (state.groups.isEmpty()) {
+                    "Tap the + button to create a group for trips, flatmates, office parties, or family expenses."
+                } else {
+                    "Try a different search keyword or create a new group."
+                },
+                actionLabel = "Create Group",
+                onAction = onRequestCreateGroup
             )
         } else {
-            state.groups.forEach { gs ->
+            displayedGroups.forEach { gs ->
+                val myNet = currentUserNetBalance(gs)
+                val statusTriple = when {
+                    gs.expenses.isEmpty() -> Triple(
+                        tokens.pill,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                        "No entries yet"
+                    )
+                    myNet > 0.005 -> Triple(
+                        tokens.mintChipBg,
+                        tokens.positive,
+                        "You get ${CurrencyFormatter.formatCompact(myNet, currency)}"
+                    )
+                    myNet < -0.005 -> Triple(
+                        tokens.negativeSoft,
+                        tokens.negative,
+                        "You pay ${CurrencyFormatter.formatCompact(abs(myNet), currency)}"
+                    )
+                    gs.isFullySettled -> Triple(tokens.mintChipBg, tokens.positive, "Settled")
+                    else -> Triple(tokens.accentChipBg, MaterialTheme.colorScheme.primary, "${gs.settlements.size} pending")
+                }
+
                 RupeeFlowCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenGroup(gs.group.id) }
                         .testTag("group_card_${gs.group.id}"),
-                    cornerRadius = 18.dp,
+                    cornerRadius = 20.dp,
                     contentPadding = 14.dp
                 ) {
                     Row(
@@ -162,45 +375,64 @@ fun GroupsContent(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(tokens.mintSoftSurface),
+                                    .background(tokens.accentChipBg),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = categoryIconFor(gs.group.iconName),
-                                    contentDescription = gs.group.name,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                if (gs.group.photoUri.isNotBlank()) {
+                                    AsyncImage(
+                                        model = gs.group.photoUri,
+                                        contentDescription = gs.group.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = categoryIconFor(gs.group.iconName),
+                                        contentDescription = gs.group.name,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                             Column {
                                 Text(
                                     text = gs.group.name,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${gs.members.size} members • ${gs.expenses.size} entries",
+                                    text = if (gs.expenses.isEmpty()) {
+                                        "${gs.members.size} members • No entries yet"
+                                    } else {
+                                        "${gs.members.size} members • ${gs.expenses.size} entries"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
+                        Spacer(Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = CurrencyFormatter.format(gs.totalGroupExpense, currency),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            Spacer(Modifier.height(3.dp))
                             Surface(
                                 shape = CircleShape,
-                                color = if (gs.isFullySettled) tokens.mintChipBg else tokens.warningSoft
+                                color = statusTriple.first
                             ) {
                                 Text(
-                                    text = if (gs.isFullySettled) "Settled" else "${gs.settlements.size} pending",
+                                    text = statusTriple.third,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (gs.isFullySettled) tokens.positive else tokens.warning,
+                                    color = statusTriple.second,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
@@ -210,19 +442,6 @@ fun GroupsContent(
             }
         }
     }
-
-    if (showCreateGroupDialog) {
-        CreateEditGroupDialog(
-            existingGroup = null,
-            existingContacts = state.udharContacts.map { it.contact },
-            currentUserName = state.settings.userName.ifBlank { "You" },
-            onSave = { grp, members ->
-                onSaveGroup(grp, members, null)
-                showCreateGroupDialog = false
-            },
-            onDismiss = { showCreateGroupDialog = false }
-        )
-    }
 }
 
 @Composable
@@ -230,6 +449,8 @@ fun GroupDetailScreen(
     summary: GroupSummary,
     state: RupeeFlowUiState,
     onBack: () -> Unit,
+    onRequestAddExpense: () -> Unit,
+    onRequestEditExpense: (GroupExpenseWithSplits) -> Unit,
     onSaveGroup: (ExpenseGroupEntity, List<GroupMemberEntity>, ((Long) -> Unit)?) -> Unit,
     onAddMember: (GroupMemberEntity) -> Unit,
     onDeleteMember: (Long) -> Unit,
@@ -240,26 +461,126 @@ fun GroupDetailScreen(
 ) {
     BackHandler { onBack() }
 
+    val context = LocalContext.current
     val tokens = RupeeFlowThemeTokens.colors
     val currency = state.settings.currency
     val datePattern = state.settings.dateFormat.pattern
 
-    var showAddExpenseDialog by remember { mutableStateOf(false) }
-    var editingExpense by remember { mutableStateOf<GroupExpenseWithSplits?>(null) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var expenseSearchQuery by remember { mutableStateOf("") }
+    var historyFilter by remember { mutableStateOf(GroupHistoryFilter.ALL) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var deletingExpense by remember { mutableStateOf<GroupExpenseEntity?>(null) }
     var showEditGroupDialog by remember { mutableStateOf(false) }
     var showDeleteGroupConfirm by remember { mutableStateOf(false) }
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var confirmingSettlement by remember { mutableStateOf<GroupSettlementSuggestion?>(null) }
+    var contactFeedback by remember { mutableStateOf<String?>(null) }
+
+    // Lazy-permission Phone Contacts Picker directly from Group Details
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+            val parsed = extractContactNameAndPhone(context, uri)
+            if (parsed != null && parsed.first.isNotBlank()) {
+                val alreadyIn = summary.members.any { it.name.equals(parsed.first, ignoreCase = true) }
+                if (!alreadyIn) {
+                    onAddMember(
+                        GroupMemberEntity(
+                            groupId = summary.group.id,
+                            name = parsed.first,
+                            phoneNumber = parsed.second
+                        )
+                    )
+                    contactFeedback = "${parsed.first} added to ${summary.group.name}"
+                } else {
+                    contactFeedback = "${parsed.first} is already in this group"
+                }
+            }
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        } else {
+            contactFeedback = "Contacts permission denied. Use Add People to enter manually."
+        }
+    }
+
+    fun launchAddFromContacts() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    fun shareJoinInvite() {
+        val memberNames = summary.members.joinToString(", ") { it.name }
+        val shareText = buildString {
+            appendLine("Join my expense group \"${summary.group.name}\" on Hisab Khata-AI!")
+            if (summary.group.description.isNotBlank()) {
+                appendLine(summary.group.description)
+            }
+            appendLine("Members (${summary.members.size}): $memberNames")
+            appendLine("Total Spent: ${CurrencyFormatter.format(summary.totalGroupExpense, currency)}")
+            if (summary.settlements.isNotEmpty()) {
+                appendLine("Pending Settlements:")
+                summary.settlements.take(5).forEach { s ->
+                    appendLine("• ${s.fromMember.name} → ${s.toMember.name}: ${CurrencyFormatter.format(s.amount, currency)}")
+                }
+            } else {
+                appendLine("Status: All settled!")
+            }
+            append("Group Invite Code: HK-${summary.group.id}-${summary.group.name.take(4).uppercase(Locale.US)}")
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Join ${summary.group.name} on Hisab Khata-AI")
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Group Invite"))
+        }
+    }
+
+    val myNetDues = remember(summary) { currentUserNetBalance(summary) }
+
+    val filteredExpenses = remember(summary.expenses, expenseSearchQuery, historyFilter) {
+        val q = expenseSearchQuery.trim().lowercase(Locale.getDefault())
+        summary.expenses.filter { item ->
+            val matchesFilter = when (historyFilter) {
+                GroupHistoryFilter.ALL -> true
+                GroupHistoryFilter.EXPENSES -> !item.expense.isSettlement
+                GroupHistoryFilter.SETTLEMENTS -> item.expense.isSettlement
+            }
+            if (!matchesFilter) return@filter false
+            if (q.isEmpty()) return@filter true
+            item.expense.title.lowercase(Locale.getDefault()).contains(q) ||
+                item.paidByName.lowercase(Locale.getDefault()).contains(q) ||
+                item.expense.categoryName.lowercase(Locale.getDefault()).contains(q)
+        }
+    }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header
+        // 1. Group Detail Top Header: Photo/Icon, Name, Search, Add People, More Options
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -278,78 +599,303 @@ fun GroupDetailScreen(
                             .clickable { onBack() }
                             .testTag("group_detail_back_button"),
                         shape = CircleShape,
-                        color = tokens.pill
+                        color = tokens.card,
+                        border = BorderStroke(1.dp, tokens.border)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                         }
                     }
-                    Column {
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentChipBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (summary.group.photoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = summary.group.photoUri,
+                                contentDescription = summary.group.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = categoryIconFor(summary.group.iconName),
+                                contentDescription = summary.group.name,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = summary.group.name,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (summary.group.description.isNotBlank()) {
+                        Text(
+                            text = if (summary.group.description.isNotBlank()) {
+                                "${summary.members.size} members • ${summary.group.description}"
+                            } else {
+                                "${summary.members.size} members"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) expenseSearchQuery = ""
+                        },
+                        modifier = Modifier.testTag("group_detail_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = "Search group expenses"
+                        )
+                    }
+                    IconButton(
+                        onClick = { showAddMemberDialog = true },
+                        modifier = Modifier.testTag("group_detail_add_people_icon")
+                    ) {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = "Add people")
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("group_detail_more_menu")
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Edit Group Details") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showEditGroupDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Share Join Link") },
+                                leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    shareJoinInvite()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add from Contacts") },
+                                leadingIcon = { Icon(Icons.Filled.Contacts, contentDescription = null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    launchAddFromContacts()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Group", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showDeleteGroupConfirm = true
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showSearchBar) {
+            item {
+                OutlinedTextField(
+                    value = expenseSearchQuery,
+                    onValueChange = { expenseSearchQuery = it },
+                    placeholder = { Text("Search expenses, payers, categories...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("group_detail_search_input")
+                )
+            }
+        }
+
+        if (!contactFeedback.isNullOrBlank()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tokens.accentChipBg,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = contactFeedback!!,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { contactFeedback = null }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Group Summary Card: Total Spent + Group Dues + Action Strip
+        item {
+            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp, contentPadding = 16.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = tokens.pill
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = summary.group.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "TOTAL SPENT",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = CurrencyFormatter.format(summary.totalGroupExpense, currency),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val (duesBg, duesFg, duesLabel, duesVal) = when {
+                        myNetDues > 0.005 -> listOf(
+                            tokens.mintSoftSurface,
+                            tokens.positive,
+                            "GROUP DUES • YOU GET",
+                            CurrencyFormatter.format(myNetDues, currency)
+                        )
+                        myNetDues < -0.005 -> listOf(
+                            tokens.negativeSoft,
+                            tokens.negative,
+                            "GROUP DUES • YOU PAY",
+                            CurrencyFormatter.format(abs(myNetDues), currency)
+                        )
+                        else -> listOf(
+                            tokens.accentSoft,
+                            MaterialTheme.colorScheme.primary,
+                            "GROUP DUES",
+                            "Settled ✓"
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = duesBg as androidx.compose.ui.graphics.Color
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = duesLabel as String,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = duesFg as androidx.compose.ui.graphics.Color,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = duesVal as String,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = duesFg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-                Row {
-                    IconButton(onClick = { showEditGroupDialog = true }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Edit group")
-                    }
-                    IconButton(onClick = { showDeleteGroupConfirm = true }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete group", tint = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
 
-        // Total Expense & Add Group Expense CTA
-        item {
-            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+                Spacer(Modifier.height(12.dp))
+
+                // Quick Group Actions: Share Join Link | Add from Contacts
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column {
-                        Text("TOTAL GROUP EXPENSE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = CurrencyFormatter.format(summary.totalGroupExpense, currency),
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            editingExpense = null
-                            showAddExpenseDialog = true
-                        },
-                        enabled = summary.members.isNotEmpty(),
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("add_group_expense_button")
+                    OutlinedButton(
+                        onClick = { shareJoinInvite() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("group_share_join_link_button")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add Expense")
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share Join Link", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    OutlinedButton(
+                        onClick = { launchAddFromContacts() },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 44.dp)
+                            .testTag("group_add_from_contacts_button")
+                    ) {
+                        Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("From Contacts", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Button(
+                    onClick = onRequestAddExpense,
+                    enabled = summary.members.isNotEmpty(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("add_group_expense_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add an Expense", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                 }
             }
         }
 
-        // Member Balances Card
+        // 3. Member Balances Card
         item {
-            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, contentPadding = 16.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -362,7 +908,7 @@ fun GroupDetailScreen(
                     TextButton(onClick = { showAddMemberDialog = true }) {
                         Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Member")
+                        Text("Add People")
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -395,7 +941,7 @@ fun GroupDetailScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = mb.member.name,
+                                        text = if (mb.member.isCurrentUser) "${mb.member.name} (You)" else mb.member.name,
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                     )
                                     Text(
@@ -419,9 +965,9 @@ fun GroupDetailScreen(
             }
         }
 
-        // Simplified Settlements Card
+        // 4. Simplified Settlement Plan Card (Supports Full & Partial Settlement)
         item {
-            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+            RupeeFlowCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, contentPadding = 16.dp) {
                 Text(
                     text = "Settlement Plan",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -444,7 +990,8 @@ fun GroupDetailScreen(
                         summary.settlements.forEach { s ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = tokens.mintSoftSurface,
+                                color = tokens.accentSoft,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -463,12 +1010,13 @@ fun GroupDetailScreen(
                                         Text(
                                             text = CurrencyFormatter.format(s.amount, currency),
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = tokens.positive
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     Button(
                                         onClick = { confirmingSettlement = s },
-                                        shape = CircleShape
+                                        shape = CircleShape,
+                                        modifier = Modifier.testTag("settle_up_${s.fromMember.id}_${s.toMember.id}")
                                     ) {
                                         Text("Settle Up")
                                     }
@@ -480,30 +1028,38 @@ fun GroupDetailScreen(
             }
         }
 
-        // Group Expenses List
+        // 5. Expenses & Settlement History Header + Filter Chips
         item {
-            Text(
-                text = "Group Expenses (${summary.expenses.size})",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "History (${filteredExpenses.size})",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(GroupHistoryFilter.entries) { filterOpt ->
+                        FilterChip(
+                            selected = historyFilter == filterOpt,
+                            onClick = { historyFilter = filterOpt },
+                            label = { Text(filterOpt.label) }
+                        )
+                    }
+                }
+            }
         }
 
-        if (summary.expenses.isEmpty()) {
+        if (filteredExpenses.isEmpty()) {
             item {
                 EmptyStateCard(
                     icon = Icons.Filled.ReceiptLong,
-                    title = "No group expenses yet",
-                    subtitle = "Add a shared bill and split it equally, by custom amounts, or by percentages.",
+                    title = if (summary.expenses.isEmpty()) "No group expenses yet" else "No matching entries",
+                    subtitle = "Tap + or Add an Expense to split a bill equally, by custom amounts, or by percentages.",
                     actionLabel = "Add Group Expense",
-                    onAction = {
-                        editingExpense = null
-                        showAddExpenseDialog = true
-                    }
+                    onAction = onRequestAddExpense
                 )
             }
         } else {
-            items(summary.expenses, key = { it.expense.id }) { item ->
+            items(filteredExpenses, key = { it.expense.id }) { item ->
                 val exp = item.expense
                 val methodLabel = GroupSplitMethod.entries.firstOrNull { it.name == exp.splitMethod }?.label ?: exp.splitMethod
                 RupeeFlowCard(
@@ -511,8 +1067,7 @@ fun GroupDetailScreen(
                         .fillMaxWidth()
                         .clickable {
                             if (!exp.isSettlement) {
-                                editingExpense = item
-                                showAddExpenseDialog = true
+                                onRequestEditExpense(item)
                             }
                         },
                     cornerRadius = 16.dp,
@@ -542,7 +1097,7 @@ fun GroupDetailScreen(
                                     Surface(shape = CircleShape, color = tokens.mintChipBg) {
                                         Text(
                                             "Settlement",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = tokens.positive,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
@@ -566,10 +1121,7 @@ fun GroupDetailScreen(
                             Row {
                                 if (!exp.isSettlement) {
                                     IconButton(
-                                        onClick = {
-                                            editingExpense = item
-                                            showAddExpenseDialog = true
-                                        },
+                                        onClick = { onRequestEditExpense(item) },
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(Icons.Filled.Edit, contentDescription = "Edit expense", modifier = Modifier.size(16.dp))
@@ -587,26 +1139,6 @@ fun GroupDetailScreen(
                 }
             }
         }
-    }
-
-    if (showAddExpenseDialog) {
-        GroupExpenseEditorDialog(
-            groupId = summary.group.id,
-            members = summary.members,
-            categories = state.expenseCategories.map { it.name },
-            existing = editingExpense,
-            currency = currency,
-            datePattern = datePattern,
-            onSave = { exp, splits ->
-                onSaveExpense(exp, splits)
-                showAddExpenseDialog = false
-                editingExpense = null
-            },
-            onDismiss = {
-                showAddExpenseDialog = false
-                editingExpense = null
-            }
-        )
     }
 
     if (showEditGroupDialog) {
@@ -635,36 +1167,117 @@ fun GroupDetailScreen(
         )
     }
 
+    // Full or Partial Group Settlement Dialog
     confirmingSettlement?.let { s ->
+        var settleAmountText by remember(s) {
+            mutableStateOf(
+                if (s.amount % 1.0 == 0.0) s.amount.toLong().toString()
+                else String.format(Locale.US, "%.2f", s.amount)
+            )
+        }
+        var settleNote by remember(s) { mutableStateOf("") }
+        val enteredAmt = settleAmountText.toDoubleOrNull() ?: 0.0
+        val isPartial = enteredAmt > 0.0 && enteredAmt < s.amount - 0.01
+        val isValidAmount = enteredAmt > 0.0 && enteredAmt <= s.amount + 0.01
+
         AlertDialog(
             onDismissRequest = { confirmingSettlement = null },
-            title = { Text("Record Group Settlement?") },
+            title = { Text("Record Group Settlement") },
             text = {
-                Text("Record that ${s.fromMember.name} paid ${CurrencyFormatter.format(s.amount, currency)} to ${s.toMember.name}?")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${s.fromMember.name} → ${s.toMember.name}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Due amount: ${CurrencyFormatter.format(s.amount, currency)}. Enter full or partial amount paid:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = settleAmountText,
+                        onValueChange = { raw ->
+                            val filtered = raw.filter { it.isDigit() || it == '.' }
+                            if (filtered.count { it == '.' } <= 1) settleAmountText = filtered
+                        },
+                        label = { Text("Settlement Amount (${currency.symbol})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        isError = settleAmountText.isNotEmpty() && !isValidAmount,
+                        supportingText = {
+                            if (enteredAmt > s.amount + 0.01) {
+                                Text("Cannot exceed ${CurrencyFormatter.format(s.amount, currency)}")
+                            } else if (isPartial) {
+                                val rem = UdharAndGroupCalculator.round2(s.amount - enteredAmt)
+                                Text("Partial settlement • Remaining due: ${CurrencyFormatter.format(rem, currency)}")
+                            } else if (isValidAmount) {
+                                Text("Full settlement")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("group_settlement_amount_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = abs(enteredAmt - s.amount) <= 0.01,
+                            onClick = {
+                                settleAmountText = if (s.amount % 1.0 == 0.0) s.amount.toLong().toString()
+                                else String.format(Locale.US, "%.2f", s.amount)
+                            },
+                            label = { Text("Full (${CurrencyFormatter.formatCompact(s.amount, currency)})") }
+                        )
+                        val half = UdharAndGroupCalculator.round2(s.amount / 2.0)
+                        if (half >= 1.0) {
+                            FilterChip(
+                                selected = abs(enteredAmt - half) <= 0.01,
+                                onClick = {
+                                    settleAmountText = if (half % 1.0 == 0.0) half.toLong().toString()
+                                    else String.format(Locale.US, "%.2f", half)
+                                },
+                                label = { Text("Half (${CurrencyFormatter.formatCompact(half, currency)})") }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = settleNote,
+                        onValueChange = { settleNote = it },
+                        label = { Text("Note (Optional, e.g. UPI / Cash)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
-                Button(onClick = {
-                    val settlementExpense = GroupExpenseEntity(
-                        groupId = summary.group.id,
-                        title = "Settlement: ${s.fromMember.name} → ${s.toMember.name}",
-                        amount = s.amount,
-                        paidByMemberId = s.fromMember.id,
-                        categoryName = "Settlement",
-                        dateMillis = System.currentTimeMillis(),
-                        splitMethod = GroupSplitMethod.CUSTOM.name,
-                        isSettlement = true
-                    )
-                    val settlementSplit = listOf(
-                        GroupExpenseSplitEntity(
-                            expenseId = 0L,
-                            memberId = s.toMember.id,
-                            shareAmount = s.amount,
-                            percentage = 100.0
+                Button(
+                    onClick = {
+                        val finalAmt = UdharAndGroupCalculator.round2(enteredAmt.coerceAtMost(s.amount))
+                        val labelPrefix = if (isPartial) "Partial Settlement" else "Settlement"
+                        val titleSuffix = if (settleNote.trim().isNotEmpty()) " (${settleNote.trim()})" else ""
+                        val settlementExpense = GroupExpenseEntity(
+                            groupId = summary.group.id,
+                            title = "$labelPrefix: ${s.fromMember.name} → ${s.toMember.name}$titleSuffix",
+                            amount = finalAmt,
+                            paidByMemberId = s.fromMember.id,
+                            categoryName = "Settlement",
+                            dateMillis = System.currentTimeMillis(),
+                            splitMethod = GroupSplitMethod.CUSTOM.name,
+                            isSettlement = true
                         )
-                    )
-                    onSaveExpense(settlementExpense, settlementSplit)
-                    confirmingSettlement = null
-                }) { Text("Confirm") }
+                        val settlementSplit = listOf(
+                            GroupExpenseSplitEntity(
+                                expenseId = 0L,
+                                memberId = s.toMember.id,
+                                shareAmount = finalAmt,
+                                percentage = 100.0
+                            )
+                        )
+                        onSaveExpense(settlementExpense, settlementSplit)
+                        confirmingSettlement = null
+                    },
+                    enabled = isValidAmount,
+                    modifier = Modifier.testTag("confirm_group_settlement_button")
+                ) { Text(if (isPartial) "Record Partial" else "Confirm Settle") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmingSettlement = null }) { Text("Cancel") }
@@ -706,10 +1319,12 @@ fun CreateEditGroupDialog(
     onSave: (ExpenseGroupEntity, List<GroupMemberEntity>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val tokens = RupeeFlowThemeTokens.colors
     var name by remember { mutableStateOf(existingGroup?.name ?: "") }
     var description by remember { mutableStateOf(existingGroup?.description ?: "") }
     var iconName by remember { mutableStateOf(existingGroup?.iconName ?: "Groups") }
+    var photoUri by remember { mutableStateOf(existingGroup?.photoUri ?: "") }
 
     var draftMembers by remember {
         mutableStateOf(
@@ -721,19 +1336,134 @@ fun CreateEditGroupDialog(
     var manualMemberName by remember { mutableStateOf("") }
     var manualMemberPhone by remember { mutableStateOf("") }
 
+    val groupPhotoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) photoUri = uri.toString()
+    }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+            val parsed = extractContactNameAndPhone(context, uri)
+            if (parsed != null && parsed.first.isNotBlank()) {
+                val exists = draftMembers.any { it.name.equals(parsed.first, ignoreCase = true) }
+                if (!exists) {
+                    draftMembers = draftMembers + GroupMemberEntity(
+                        groupId = 0L,
+                        name = parsed.first,
+                        phoneNumber = parsed.second
+                    )
+                }
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        }
+    }
+
+    fun pickPhoneContact() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        } else {
+            permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existingGroup == null) "Create Expense Group" else "Edit Group") },
+        title = { Text(if (existingGroup == null) "Create New Group" else "Edit Group") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Optional Group Photo Picker
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(tokens.accentChipBg)
+                            .clickable {
+                                groupPhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (photoUri.isNotBlank()) {
+                            AsyncImage(
+                                model = photoUri,
+                                contentDescription = "Group photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = categoryIconFor(iconName),
+                                contentDescription = "Group icon",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                groupPhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = CircleShape
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (photoUri.isBlank()) "Group Photo" else "Change")
+                        }
+                        if (photoUri.isNotBlank()) {
+                            TextButton(onClick = { photoUri = "" }) { Text("Remove") }
+                        }
+                    }
+                }
+
+                // Quick Templates (only when creating a new group)
+                if (existingGroup == null) {
+                    Text("Quick Templates", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(GROUP_TEMPLATES) { (tplName, tplIcon) ->
+                            FilterChip(
+                                selected = name.equals(tplName, ignoreCase = true),
+                                onClick = {
+                                    name = tplName
+                                    iconName = tplIcon
+                                },
+                                label = { Text(tplName) }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Group Name *") },
-                    placeholder = { Text("e.g., Goa Trip, Flatmates, Office Lunch") },
+                    placeholder = { Text("e.g., Goa Trip, Flatmates, Office Party") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -771,7 +1501,18 @@ fun CreateEditGroupDialog(
                 }
 
                 if (existingGroup == null) {
-                    Text("Members (${draftMembers.size})", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Members (${draftMembers.size})", style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = { pickPhoneContact() }) {
+                            Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Phone Contacts")
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -779,7 +1520,7 @@ fun CreateEditGroupDialog(
                         draftMembers.forEachIndexed { idx, m ->
                             Surface(
                                 shape = CircleShape,
-                                color = tokens.mintSoftSurface,
+                                color = tokens.accentChipBg,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
                             ) {
                                 Row(
@@ -803,7 +1544,7 @@ fun CreateEditGroupDialog(
                     }
 
                     if (existingContacts.isNotEmpty()) {
-                        Text("Tap to add from Contacts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Tap to add from Friends", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(existingContacts) { c ->
                                 val alreadyAdded = draftMembers.any { it.contactId == c.id || it.name.equals(c.name, ignoreCase = true) }
@@ -873,10 +1614,12 @@ fun CreateEditGroupDialog(
                         val grp = existingGroup?.copy(
                             name = trimmed,
                             iconName = iconName,
+                            photoUri = photoUri,
                             description = description.trim()
                         ) ?: ExpenseGroupEntity(
                             name = trimmed,
                             iconName = iconName,
+                            photoUri = photoUri,
                             description = description.trim()
                         )
                         onSave(grp, draftMembers)
@@ -895,24 +1638,70 @@ fun CreateEditGroupDialog(
 }
 
 @Composable
-private fun AddSingleGroupMemberDialog(
+internal fun AddSingleGroupMemberDialog(
     groupId: Long,
     existingContacts: List<UdharContactEntity>,
     existingMemberNames: Set<String>,
     onAdd: (GroupMemberEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data ?: return@rememberLauncherForActivityResult
+            val parsed = extractContactNameAndPhone(context, uri)
+            if (parsed != null) {
+                if (parsed.first.isNotBlank()) name = parsed.first
+                if (parsed.second.isNotBlank()) phone = parsed.second
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        }
+    }
+
+    fun pickPhoneContact() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            val intent = Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+            contactPickerLauncher.launch(intent)
+        } else {
+            permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Group Member") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = { pickPhoneContact() },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Import from Phone Contacts")
+                }
+
                 val availableContacts = existingContacts.filter { it.name.lowercase() !in existingMemberNames }
                 if (availableContacts.isNotEmpty()) {
-                    Text("Pick from Contacts", style = MaterialTheme.typography.labelMedium)
+                    Text("Pick from Friends", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(availableContacts) { c ->
                             FilterChip(
@@ -952,8 +1741,9 @@ private fun AddSingleGroupMemberDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (name.trim().isNotEmpty()) {
-                        onAdd(GroupMemberEntity(groupId = groupId, name = name.trim(), phoneNumber = phone.trim()))
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onAdd(GroupMemberEntity(groupId = groupId, name = trimmed, phoneNumber = phone.trim()))
                     }
                 },
                 enabled = name.trim().isNotEmpty()
@@ -963,338 +1753,4 @@ private fun AddSingleGroupMemberDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
-}
-
-@Composable
-fun GroupExpenseEditorDialog(
-    groupId: Long,
-    members: List<GroupMemberEntity>,
-    categories: List<String>,
-    existing: GroupExpenseWithSplits?,
-    currency: CurrencyOption,
-    datePattern: String,
-    onSave: (GroupExpenseEntity, List<GroupExpenseSplitEntity>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val tokens = RupeeFlowThemeTokens.colors
-    var amountText by remember {
-        mutableStateOf(
-            existing?.expense?.amount?.let {
-                if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-            } ?: ""
-        )
-    }
-    var title by remember { mutableStateOf(existing?.expense?.title ?: "") }
-    var paidByMemberId by remember {
-        mutableLongStateOf(existing?.expense?.paidByMemberId ?: members.firstOrNull()?.id ?: 0L)
-    }
-    var categoryName by remember { mutableStateOf(existing?.expense?.categoryName ?: categories.firstOrNull() ?: "Food & Dining") }
-    var dateMillis by remember { mutableLongStateOf(existing?.expense?.dateMillis ?: System.currentTimeMillis()) }
-    var receiptUri by remember { mutableStateOf(existing?.expense?.receiptUri ?: "") }
-    var splitMethod by remember {
-        mutableStateOf(
-            existing?.expense?.let { e -> GroupSplitMethod.entries.firstOrNull { it.name == e.splitMethod } }
-                ?: GroupSplitMethod.EQUAL
-        )
-    }
-
-    val initialSelectedIds = remember(existing, members) {
-        existing?.splits?.map { it.memberId }?.toSet()?.takeIf { it.isNotEmpty() }
-            ?: members.map { it.id }.toSet()
-    }
-    var selectedMemberIds by remember { mutableStateOf(initialSelectedIds) }
-
-    val customAmounts = remember(existing) {
-        mutableStateMapOf<Long, String>().apply {
-            existing?.splits?.forEach { sp ->
-                put(sp.memberId, if (sp.shareAmount % 1.0 == 0.0) sp.shareAmount.toLong().toString() else sp.shareAmount.toString())
-            }
-        }
-    }
-    val customPercentages = remember(existing) {
-        mutableStateMapOf<Long, String>().apply {
-            existing?.splits?.forEach { sp ->
-                if (sp.percentage > 0.0) put(sp.memberId, sp.percentage.toString())
-            }
-        }
-    }
-
-    var showDatePicker by remember { mutableStateOf(false) }
-
-    val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) receiptUri = uri.toString()
-    }
-
-    val totalAmount = amountText.toDoubleOrNull() ?: 0.0
-    val activeMembers = members.filter { it.id in selectedMemberIds }
-
-    val equalPreview = remember(totalAmount, activeMembers) {
-        UdharAndGroupCalculator.computeEqualSplits(totalAmount, activeMembers.map { it.id }).toMap()
-    }
-    val customSum = activeMembers.sumOf { customAmounts[it.id]?.toDoubleOrNull() ?: 0.0 }
-    val percentSum = activeMembers.sumOf { customPercentages[it.id]?.toDoubleOrNull() ?: 0.0 }
-
-    val splitValid = when {
-        totalAmount <= 0.0 || activeMembers.isEmpty() -> false
-        splitMethod == GroupSplitMethod.EQUAL -> true
-        splitMethod == GroupSplitMethod.CUSTOM -> abs(customSum - totalAmount) <= 0.05
-        splitMethod == GroupSplitMethod.PERCENTAGE -> abs(percentSum - 100.0) <= 0.1
-        else -> false
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Add Group Expense" else "Edit Group Expense") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { raw ->
-                        val f = raw.filter { it.isDigit() || it == '.' }
-                        if (f.count { it == '.' } <= 1) amountText = f
-                    },
-                    label = { Text("Total Amount (${currency.symbol}) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("group_expense_amount_input")
-                )
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Description *") },
-                    placeholder = { Text("e.g., Hotel booking, Dinner, Cab") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("group_expense_title_input")
-                )
-
-                Text("Paid By", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(members, key = { it.id }) { m ->
-                        FilterChip(
-                            selected = paidByMemberId == m.id,
-                            onClick = { paidByMemberId = m.id },
-                            label = { Text(m.name) }
-                        )
-                    }
-                }
-
-                // Date + Photo Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { showDatePicker = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = tokens.pill
-                    ) {
-                        Text(
-                            text = DateUtils.formatDate(dateMillis, datePattern),
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(11.dp)
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            imagePicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (receiptUri.isBlank()) "Photo" else "Attached")
-                    }
-                }
-
-                Text("Category", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(categories.ifEmpty { listOf("Food & Dining", "Travel", "Groceries", "Other") }) { cat ->
-                        FilterChip(
-                            selected = categoryName == cat,
-                            onClick = { categoryName = cat },
-                            label = { Text(cat) }
-                        )
-                    }
-                }
-
-                Text("Split Among Members (${activeMembers.size})", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(members, key = { it.id }) { m ->
-                        val included = m.id in selectedMemberIds
-                        FilterChip(
-                            selected = included,
-                            onClick = {
-                                selectedMemberIds = if (included && selectedMemberIds.size > 1) {
-                                    selectedMemberIds - m.id
-                                } else {
-                                    selectedMemberIds + m.id
-                                }
-                            },
-                            label = { Text(m.name) }
-                        )
-                    }
-                }
-
-                Text("Split Method", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(GroupSplitMethod.entries) { method ->
-                        FilterChip(
-                            selected = splitMethod == method,
-                            onClick = { splitMethod = method },
-                            label = { Text(method.label) }
-                        )
-                    }
-                }
-
-                // Dynamic Split Preview / Inputs
-                when (splitMethod) {
-                    GroupSplitMethod.EQUAL -> {
-                        Surface(shape = RoundedCornerShape(12.dp), color = tokens.pill, modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                activeMembers.forEach { m ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(m.name, style = MaterialTheme.typography.bodySmall)
-                                        Text(
-                                            CurrencyFormatter.format(equalPreview[m.id] ?: 0.0, currency),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    GroupSplitMethod.CUSTOM -> {
-                        val diff = UdharAndGroupCalculator.round2(totalAmount - customSum)
-                        Text(
-                            text = if (abs(diff) <= 0.05) "Custom amounts match total"
-                            else if (diff > 0) "Remaining to assign: ${CurrencyFormatter.format(diff, currency)}"
-                            else "Exceeded by: ${CurrencyFormatter.format(abs(diff), currency)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (abs(diff) <= 0.05) tokens.positive else tokens.negative
-                        )
-                        activeMembers.forEach { m ->
-                            OutlinedTextField(
-                                value = customAmounts[m.id] ?: "",
-                                onValueChange = { raw ->
-                                    val f = raw.filter { it.isDigit() || it == '.' }
-                                    if (f.count { it == '.' } <= 1) customAmounts[m.id] = f
-                                },
-                                label = { Text("${m.name}'s Share (${currency.symbol})") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    GroupSplitMethod.PERCENTAGE -> {
-                        val diffPct = UdharAndGroupCalculator.round2(100.0 - percentSum)
-                        Text(
-                            text = if (abs(diffPct) <= 0.1) "Total: 100%"
-                            else "Assigned: ${UdharAndGroupCalculator.round2(percentSum)}% (must total 100%)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (abs(diffPct) <= 0.1) tokens.positive else tokens.negative
-                        )
-                        activeMembers.forEach { m ->
-                            OutlinedTextField(
-                                value = customPercentages[m.id] ?: "",
-                                onValueChange = { raw ->
-                                    val f = raw.filter { it.isDigit() || it == '.' }
-                                    if (f.count { it == '.' } <= 1) customPercentages[m.id] = f
-                                },
-                                label = { Text("${m.name} (%)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val computedSplits: List<GroupExpenseSplitEntity> = when (splitMethod) {
-                        GroupSplitMethod.EQUAL -> {
-                            val pct = if (activeMembers.isNotEmpty()) UdharAndGroupCalculator.round2(100.0 / activeMembers.size) else 0.0
-                            UdharAndGroupCalculator.computeEqualSplits(totalAmount, activeMembers.map { it.id }).map { (mId, share) ->
-                                GroupExpenseSplitEntity(expenseId = existing?.expense?.id ?: 0L, memberId = mId, shareAmount = share, percentage = pct)
-                            }
-                        }
-                        GroupSplitMethod.CUSTOM -> {
-                            activeMembers.map { m ->
-                                val share = UdharAndGroupCalculator.round2(customAmounts[m.id]?.toDoubleOrNull() ?: 0.0)
-                                val pct = if (totalAmount > 0.0) UdharAndGroupCalculator.round2((share / totalAmount) * 100.0) else 0.0
-                                GroupExpenseSplitEntity(expenseId = existing?.expense?.id ?: 0L, memberId = m.id, shareAmount = share, percentage = pct)
-                            }
-                        }
-                        GroupSplitMethod.PERCENTAGE -> {
-                            val pctPairs = activeMembers.map { m -> m.id to (customPercentages[m.id]?.toDoubleOrNull() ?: 0.0) }
-                            UdharAndGroupCalculator.computePercentageSplits(totalAmount, pctPairs).map { (mId, share, pct) ->
-                                GroupExpenseSplitEntity(expenseId = existing?.expense?.id ?: 0L, memberId = mId, shareAmount = share, percentage = pct)
-                            }
-                        }
-                    }
-                    val finalTitle = title.trim().ifEmpty { "$categoryName Split" }
-                    val entity = existing?.expense?.copy(
-                        title = finalTitle,
-                        amount = totalAmount,
-                        paidByMemberId = paidByMemberId,
-                        categoryName = categoryName,
-                        dateMillis = dateMillis,
-                        splitMethod = splitMethod.name,
-                        receiptUri = receiptUri
-                    ) ?: GroupExpenseEntity(
-                        groupId = groupId,
-                        title = finalTitle,
-                        amount = totalAmount,
-                        paidByMemberId = paidByMemberId,
-                        categoryName = categoryName,
-                        dateMillis = dateMillis,
-                        splitMethod = splitMethod.name,
-                        receiptUri = receiptUri
-                    )
-                    onSave(entity, computedSplits)
-                },
-                enabled = splitValid,
-                modifier = Modifier.testTag("save_group_expense_button")
-            ) {
-                Text(if (existing == null) "Save Expense" else "Update Expense")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-
-    if (showDatePicker) {
-        RupeeFlowDatePickerDialog(
-            initialMillis = dateMillis,
-            onDateSelected = {
-                dateMillis = it
-                showDatePicker = false
-            },
-            onDismiss = { showDatePicker = false }
-        )
-    }
 }
