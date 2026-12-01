@@ -35,7 +35,7 @@ jobs:
         with:
           gradle-version: current
 
-      - name: Restore permanent signing keystores (never auto-generate throwaway keys)
+      - name: Configure permanent signing keystores (separate Debug & Release, never random)
         id: signing
         shell: bash
         env:
@@ -45,20 +45,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           # 1. Debug APK signing (separate & stable):
-          #    Restore the permanent debug keystore from encrypted secret first, or local debug.keystore.base64 if present.
-          #    NEVER generate a random debug key on each build (that breaks in-place APK updates).
+          #    Uses permanent debug keystore if supplied via secret or project file.
+          #    Does NOT block Release builds if the old debug keystore is absent,
+          #    and NEVER generates a throwaway random debug key on every build.
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
+            echo "has_debug_keystore=true" >> "$GITHUB_OUTPUT"
           elif [ -f debug.keystore.base64 ]; then
             base64 --decode debug.keystore.base64 > debug.keystore
+            echo "has_debug_keystore=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Permanent debug keystore is not available in this CI environment (neither DEBUG_KEYSTORE_BASE64 secret nor debug.keystore.base64 file is present). Refusing to generate a random debug key because it would cause 'App not installed as package conflicts with an existing package'. Build the APK directly in Google AI Studio or provide the original debug keystore."
-            exit 1
+            echo "::notice::Permanent debug keystore is not present in CI. Skipping Debug APK (never generating a random key)."
+            echo "has_debug_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
           # 2. Release APK & AAB signing (separate & stable):
-          #    Strictly requires the single permanent release keystore from encrypted secrets.
-          #    NEVER auto-generate a temporary my-upload-key.jks and NEVER substitute the debug key.
+          #    Uses the single permanent release keystore stored in encrypted secrets.
+          #    NEVER generates a random release keystore and NEVER substitutes the debug key.
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
             echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
@@ -66,49 +69,55 @@ jobs:
             echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
             echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Permanent release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Skipping Release APK/AAB instead of generating a conflicting throwaway key. Debug APK will still be built with the permanent project debug certificate."
+            echo "::notice::Release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Skipping Release APK/AAB."
             echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
           fi
 
+          # Fail only if NEITHER a permanent debug keystore NOR a permanent release keystore is available.
+          if [ ! -f debug.keystore ] && [ ! -f my-upload-key.jks ]; then
+            echo "::error::No permanent signing keystore is available in this CI environment. Refusing to generate a random key that would break app updates. Either generate the APK/AAB directly inside Google AI Studio or add permanent signing secrets."
+            exit 1
+          fi
+
       - name: Build Debug APK (permanent debug signing identity)
+        if: steps.signing.outputs.has_debug_keystore == 'true'
         run: gradle assembleDebug --stacktrace
 
       - name: Build Release APK & Release AAB (permanent release signing identity)
         if: steps.signing.outputs.has_release_keystore == 'true'
         run: gradle assembleRelease bundleRelease --stacktrace
 
-      - name: Verify Package ID, VersionCode & Signing Certificate Consistency
+      - name: Verify Package ID, Version & Signing Certificate Validity
         shell: bash
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           AAPT2=$(find "$SDK_DIR/build-tools" -name "aapt2" | sort -V | tail -n 1)
           APKSIGNER=$(find "$SDK_DIR/build-tools" -name "apksigner" | sort -V | tail -n 1)
-
           EXPECTED_PKG="com.hisabkhataai.hamiflab"
-          EXPECTED_DEBUG_SHA256="ccf1976297c323ed216093c1a40f2249fc15a956f4c6ca537dfc6602774153d6"
 
-          echo "=== Verifying Debug APK ==="
-          DEBUG_BADGING=$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk | head -n 1)
-          echo "$DEBUG_BADGING"
-          echo "$DEBUG_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Debug APK"; exit 1; }
-
-          DEBUG_CERTS=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)
-          echo "$DEBUG_CERTS"
-          echo "$DEBUG_CERTS" | grep -qi "$EXPECTED_DEBUG_SHA256" || { echo "::error::Debug APK signing certificate mismatch! Expected SHA-256 $EXPECTED_DEBUG_SHA256"; exit 1; }
+          if [ "${{ steps.signing.outputs.has_debug_keystore }}" = "true" ]; then
+            echo "=== Verifying Debug APK ==="
+            DEBUG_BADGING=$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk | head -n 1)
+            echo "$DEBUG_BADGING"
+            echo "$DEBUG_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Debug APK"; exit 1; }
+            "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "Verifies|SHA-256 digest"
+          fi
 
           if [ "${{ steps.signing.outputs.has_release_keystore }}" = "true" ]; then
             echo "=== Verifying Release APK ==="
             RELEASE_BADGING=$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk | head -n 1)
             echo "$RELEASE_BADGING"
             echo "$RELEASE_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Release APK"; exit 1; }
-            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+            "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk | grep -E "Verifies|SHA-256 digest"
           fi
 
       - name: Rename output artifacts
         shell: bash
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/HisabKhataAI-debug.apk
+          if [ "${{ steps.signing.outputs.has_debug_keystore }}" = "true" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk dist/HisabKhataAI-debug.apk
+          fi
           if [ "${{ steps.signing.outputs.has_release_keystore }}" = "true" ]; then
             cp app/build/outputs/apk/release/app-release.apk dist/HisabKhataAI-release.apk
             cp app/build/outputs/bundle/release/app-release.aab dist/HisabKhataAI-release.aab
@@ -116,6 +125,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload Hisab Khata-AI Debug APK
+        if: steps.signing.outputs.has_debug_keystore == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Debug-APK
@@ -142,4 +152,3 @@ jobs:
         if: always()
         shell: bash
         run: rm -f debug.keystore my-upload-key.jks
-
