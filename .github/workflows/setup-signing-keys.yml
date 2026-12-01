@@ -1,0 +1,201 @@
+name: One-Time Setup — Generate Permanent Signing Keys
+
+on:
+  workflow_dispatch:
+    inputs:
+      key_target:
+        description: 'Which permanent keystore(s) to generate (only missing keys will be generated)'
+        required: true
+        default: 'Both (Debug + Release)'
+        type: choice
+        options:
+          - 'Both (Debug + Release)'
+          - 'Debug Keystore Only'
+          - 'Release Keystore Only'
+
+jobs:
+  generate-permanent-keys:
+    name: One-Time Permanent Keystore Generator
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up JDK 21 (for keytool)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Safety Check — Refuse to overwrite existing permanent keys
+        id: guard
+        shell: bash
+        env:
+          EXISTING_DEBUG: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          EXISTING_RELEASE: ${{ secrets.KEYSTORE_BASE64 }}
+          TARGET: ${{ github.event.inputs.key_target }}
+        run: |
+          set -euo pipefail
+          GEN_DEBUG="false"
+          GEN_RELEASE="false"
+
+          if [ "$TARGET" = "Both (Debug + Release)" ] || [ "$TARGET" = "Debug Keystore Only" ]; then
+            if [ -n "$EXISTING_DEBUG" ]; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 secret is ALREADY configured in this repository. Refusing to generate a new Debug key so existing app updates are never broken."
+              exit 1
+            fi
+            GEN_DEBUG="true"
+          fi
+
+          if [ "$TARGET" = "Both (Debug + Release)" ] || [ "$TARGET" = "Release Keystore Only" ]; then
+            if [ -n "$EXISTING_RELEASE" ]; then
+              echo "::error::KEYSTORE_BASE64 secret is ALREADY configured in this repository. Refusing to generate a new Release key so Play Store / existing app updates are never broken."
+              exit 1
+            fi
+            GEN_RELEASE="true"
+          fi
+
+          echo "gen_debug=${GEN_DEBUG}" >> "$GITHUB_OUTPUT"
+          echo "gen_release=${GEN_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Permanent Debug & Release Keystores (zero secrets in logs)
+        shell: bash
+        env:
+          GEN_DEBUG: ${{ steps.guard.outputs.gen_debug }}
+          GEN_RELEASE: ${{ steps.guard.outputs.gen_release }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+
+          mkdir -p signing-backup
+          SECRETS_FILE="signing-backup/GITHUB_SECRETS_COPY_PASTE.txt"
+
+          {
+            echo "=================================================================="
+            echo "HISAB KHATA-AI (com.hisabkhataai.hamiflab) — PERMANENT SIGNING BACKUP"
+            echo "=================================================================="
+            echo "KEEP THIS FOLDER PRIVATE AND BACKED UP SAFELY (e.g., private Google Drive)."
+            echo "NEVER share this file publicly or upload it to GitHub source code."
+            echo "After adding the GitHub Secrets below, DELETE this workflow run from GitHub."
+            echo ""
+          } > "$SECRETS_FILE"
+
+          {
+            echo "## Hisab Khata-AI — One-Time Signing Setup Complete"
+            echo ""
+            echo "Your permanent keystore backup has been packaged into the private artifact **\`HisabKhataAI-PRIVATE-Signing-Backup\`** (auto-deletes after 1 day)."
+            echo ""
+            echo "> **Security Notice:** No passwords, private keys, or base64 keystores were printed in logs."
+            echo ""
+            echo "### Public Certificate Fingerprints (Safe to Record)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$GEN_DEBUG" = "true" ]; then
+            DEBUG_PASS="$(openssl rand -hex 12)"
+            echo "::add-mask::${DEBUG_PASS}"
+            DEBUG_ALIAS="androiddebugkey"
+
+            keytool -genkeypair -noprompt \
+              -keystore signing-backup/hisabkhataai-debug.keystore \
+              -storetype PKCS12 \
+              -storepass "$DEBUG_PASS" \
+              -alias "$DEBUG_ALIAS" \
+              -keypass "$DEBUG_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Hisab Khata-AI Debug, O=Hamiflab, C=IN" >/dev/null 2>&1
+
+            base64 -w 0 signing-backup/hisabkhataai-debug.keystore > signing-backup/DEBUG_KEYSTORE_BASE64.txt
+            DEBUG_B64="$(cat signing-backup/DEBUG_KEYSTORE_BASE64.txt)"
+            echo "::add-mask::${DEBUG_B64}"
+
+            DEBUG_LIST="$(keytool -list -v -keystore signing-backup/hisabkhataai-debug.keystore -storepass "$DEBUG_PASS" -alias "$DEBUG_ALIAS")"
+            DEBUG_SHA256="$(printf '%s\n' "$DEBUG_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//')"
+
+            {
+              echo "------------------------------------------------------------------"
+              echo "1. DEBUG SIGNING SECRETS (Add in GitHub -> Settings -> Secrets -> Actions)"
+              echo "------------------------------------------------------------------"
+              echo "Secret Name : DEBUG_KEY_ALIAS"
+              echo "Secret Value: ${DEBUG_ALIAS}"
+              echo ""
+              echo "Secret Name : DEBUG_STORE_PASSWORD"
+              echo "Secret Value: ${DEBUG_PASS}"
+              echo ""
+              echo "Secret Name : DEBUG_KEYSTORE_BASE64"
+              echo "Secret Value: (Copy entire contents of DEBUG_KEYSTORE_BASE64.txt)"
+              echo ""
+              echo "Debug Public SHA-256: ${DEBUG_SHA256}"
+              echo ""
+            } >> "$SECRETS_FILE"
+
+            echo "- **Permanent Debug Key SHA-256:** \`${DEBUG_SHA256}\` (Alias: \`${DEBUG_ALIAS}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$GEN_RELEASE" = "true" ]; then
+            REL_PASS="$(openssl rand -hex 14)"
+            echo "::add-mask::${REL_PASS}"
+            REL_ALIAS="upload"
+
+            keytool -genkeypair -noprompt \
+              -keystore signing-backup/hisabkhataai-release.jks \
+              -storetype PKCS12 \
+              -storepass "$REL_PASS" \
+              -alias "$REL_ALIAS" \
+              -keypass "$REL_PASS" \
+              -keyalg RSA \
+              -keysize 4096 \
+              -validity 10000 \
+              -dname "CN=Hisab Khata-AI Release, O=Hamiflab, C=IN" >/dev/null 2>&1
+
+            base64 -w 0 signing-backup/hisabkhataai-release.jks > signing-backup/KEYSTORE_BASE64.txt
+            REL_B64="$(cat signing-backup/KEYSTORE_BASE64.txt)"
+            echo "::add-mask::${REL_B64}"
+
+            REL_LIST="$(keytool -list -v -keystore signing-backup/hisabkhataai-release.jks -storepass "$REL_PASS" -alias "$REL_ALIAS")"
+            REL_SHA256="$(printf '%s\n' "$REL_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//')"
+
+            {
+              echo "------------------------------------------------------------------"
+              echo "2. RELEASE SIGNING SECRETS (Add in GitHub -> Settings -> Secrets -> Actions)"
+              echo "------------------------------------------------------------------"
+              echo "Secret Name : KEY_ALIAS"
+              echo "Secret Value: ${REL_ALIAS}"
+              echo ""
+              echo "Secret Name : STORE_PASSWORD"
+              echo "Secret Value: ${REL_PASS}"
+              echo ""
+              echo "Secret Name : KEY_PASSWORD"
+              echo "Secret Value: ${REL_PASS}"
+              echo ""
+              echo "Secret Name : KEYSTORE_BASE64"
+              echo "Secret Value: (Copy entire contents of KEYSTORE_BASE64.txt)"
+              echo ""
+              echo "Release Public SHA-256: ${REL_SHA256}"
+              echo ""
+            } >> "$SECRETS_FILE"
+
+            echo "- **Permanent Release Key SHA-256:** \`${REL_SHA256}\` (Alias: \`${REL_ALIAS}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          {
+            echo ""
+            echo "### Next Steps (One-Time Only)"
+            echo "1. Download the **\`HisabKhataAI-PRIVATE-Signing-Backup\`** artifact below and save a safe copy in private Google Drive."
+            echo "2. Open **Settings → Secrets and variables → Actions → New repository secret** and add all 7 secrets listed in \`GITHUB_SECRETS_COPY_PASTE.txt\`."
+            echo "3. **Delete this workflow run** (three dots menu → Delete workflow run) after saving your backup."
+            echo "4. Run **Build Hisab Khata-AI (APK & AAB)** to generate permanently signed APKs and AABs."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Private Signing Backup Artifact (1-day auto-expiry)
+        uses: actions/upload-artifact@v7
+        with:
+          name: HisabKhataAI-PRIVATE-Signing-Backup
+          path: signing-backup/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Clean up runner disk immediately
+        if: always()
+        shell: bash
+        run: rm -rf signing-backup

@@ -1,20 +1,75 @@
 name: Build Hisab Khata-AI (APK & AAB)
 
 on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Select which build(s) to generate'
+        required: true
+        default: 'All Builds'
+        type: choice
+        options:
+          - 'Debug APK'
+          - 'Release APK'
+          - 'Release AAB'
+          - 'All Builds'
   push:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
-  workflow_dispatch:
 
 jobs:
   build-android:
-    name: Build Debug APK (and Release APK/AAB when signed)
+    name: Build Hisab Khata-AI (${{ github.event.inputs.build_type || 'All Builds' }})
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Determine requested build targets
+        id: targets
+        shell: bash
+        env:
+          INPUT_BUILD_TYPE: ${{ github.event.inputs.build_type }}
+        run: |
+          set -euo pipefail
+          SELECTED="${INPUT_BUILD_TYPE:-All Builds}"
+          BUILD_DEBUG="false"
+          BUILD_RELEASE_APK="false"
+          BUILD_RELEASE_AAB="false"
+
+          case "$SELECTED" in
+            "Debug APK")
+              BUILD_DEBUG="true"
+              ;;
+            "Release APK")
+              BUILD_RELEASE_APK="true"
+              ;;
+            "Release AAB")
+              BUILD_RELEASE_AAB="true"
+              ;;
+            "All Builds")
+              BUILD_DEBUG="true"
+              BUILD_RELEASE_APK="true"
+              BUILD_RELEASE_AAB="true"
+              ;;
+            *)
+              echo "::error::Unknown build_type: ${SELECTED}"
+              exit 1
+              ;;
+          esac
+
+          NEED_RELEASE="false"
+          if [ "$BUILD_RELEASE_APK" = "true" ] || [ "$BUILD_RELEASE_AAB" = "true" ]; then
+            NEED_RELEASE="true"
+          fi
+
+          echo "selected=${SELECTED}" >> "$GITHUB_OUTPUT"
+          echo "build_debug=${BUILD_DEBUG}" >> "$GITHUB_OUTPUT"
+          echo "build_release_apk=${BUILD_RELEASE_APK}" >> "$GITHUB_OUTPUT"
+          echo "build_release_aab=${BUILD_RELEASE_AAB}" >> "$GITHUB_OUTPUT"
+          echo "need_release=${NEED_RELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -35,117 +90,237 @@ jobs:
         with:
           gradle-version: current
 
-      - name: Configure Debug and Release signing keystores
+      - name: Validate & Restore Permanent Signing Keystores (never generate random keys)
         id: signing
         shell: bash
         env:
+          BUILD_DEBUG: ${{ steps.targets.outputs.build_debug }}
+          NEED_RELEASE: ${{ steps.targets.outputs.need_release }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_STORE_PASSWORD: ${{ secrets.DEBUG_STORE_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          # 1. Debug APK signing:
-          #    Prefer permanent debug keystore (from DEBUG_KEYSTORE_BASE64 secret or debug.keystore.base64 file).
-          #    If unavailable in CI, generate a temporary Debug keystore for testing only.
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
-            echo "debug_key_mode=permanent_secret" >> "$GITHUB_OUTPUT"
-          elif [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-            echo "debug_key_mode=permanent_file" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::No permanent debug keystore found in CI. Generating a temporary Debug keystore for testing. Installing a Debug APK signed with a temporary key may require uninstalling any previous test APK first (which removes local app data). Add the DEBUG_KEYSTORE_BASE64 secret later to keep a permanent Debug signing identity."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storetype PKCS12 \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "debug_key_mode=temporary" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          set +x
+          umask 077
+
+          # Mask all sensitive values so they can never appear in logs
+          for val in "$DEBUG_STORE_PASSWORD" "$DEBUG_KEY_ALIAS" "$STORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS"; do
+            if [ -n "$val" ]; then
+              echo "::add-mask::${val}"
+            fi
+          done
+
+          MISSING_SECRETS=()
+
+          if [ "$BUILD_DEBUG" = "true" ]; then
+            [ -z "$DEBUG_KEYSTORE_BASE64" ] && MISSING_SECRETS+=("DEBUG_KEYSTORE_BASE64")
+            [ -z "$DEBUG_STORE_PASSWORD" ] && MISSING_SECRETS+=("DEBUG_STORE_PASSWORD")
+            [ -z "$DEBUG_KEY_ALIAS" ] && MISSING_SECRETS+=("DEBUG_KEY_ALIAS")
           fi
 
-          # 2. Release APK & AAB signing (strictly separate):
-          #    Only builds Release APK/AAB when permanent release credentials are configured in secrets.
-          #    Never generates a temporary release keystore.
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > my-upload-key.jks
+          if [ "$NEED_RELEASE" = "true" ]; then
+            [ -z "$KEYSTORE_BASE64" ] && MISSING_SECRETS+=("KEYSTORE_BASE64")
+            [ -z "$STORE_PASSWORD" ] && MISSING_SECRETS+=("STORE_PASSWORD")
+            [ -z "$KEY_PASSWORD" ] && MISSING_SECRETS+=("KEY_PASSWORD")
+            [ -z "$KEY_ALIAS" ] && MISSING_SECRETS+=("KEY_ALIAS")
+          fi
+
+          if [ "${#MISSING_SECRETS[@]}" -gt 0 ]; then
+            echo "::error::Permanent signing setup is incomplete! Missing GitHub Repository Secret(s): ${MISSING_SECRETS[*]}. Never generating a random key during normal builds. Run the 'One-Time Setup — Generate Permanent Signing Keys' workflow once, save your backup, and add all missing secrets under Settings -> Secrets and variables -> Actions (see SIGNING_SETUP_GUIDE.md)."
+            exit 1
+          fi
+
+          DEBUG_SHA256=""
+          RELEASE_SHA256=""
+
+          # 1. Decode, validate, and prepare Permanent Debug Keystore
+          if [ "$BUILD_DEBUG" = "true" ]; then
+            echo "Validating permanent Debug keystore..."
+            if ! printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 --decode > /tmp/raw-debug.keystore 2>/dev/null; then
+              echo "::error::DEBUG_KEYSTORE_BASE64 could not be decoded. Make sure you pasted the complete single-line base64 text from DEBUG_KEYSTORE_BASE64.txt with no extra characters."
+              exit 1
+            fi
+
+            if ! keytool -list -keystore /tmp/raw-debug.keystore -storepass "$DEBUG_STORE_PASSWORD" -alias "$DEBUG_KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Permanent Debug keystore validation failed. Check that DEBUG_STORE_PASSWORD and DEBUG_KEY_ALIAS exactly match your Debug keystore."
+              exit 1
+            fi
+
+            DEBUG_LIST="$(keytool -list -v -keystore /tmp/raw-debug.keystore -storepass "$DEBUG_STORE_PASSWORD" -alias "$DEBUG_KEY_ALIAS")"
+            DEBUG_SHA256="$(printf '%s\n' "$DEBUG_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            rm -f debug.keystore
+            if ! keytool -importkeystore -noprompt \
+              -srckeystore /tmp/raw-debug.keystore \
+              -srcstorepass "$DEBUG_STORE_PASSWORD" \
+              -srcalias "$DEBUG_KEY_ALIAS" \
+              -srckeypass "$DEBUG_STORE_PASSWORD" \
+              -destkeystore debug.keystore \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destalias androiddebugkey \
+              -destkeypass android >/dev/null 2>&1; then
+              echo "::error::Failed to prepare Debug keystore for Gradle. Verify DEBUG_STORE_PASSWORD and DEBUG_KEY_ALIAS."
+              exit 1
+            fi
+            rm -f /tmp/raw-debug.keystore
+            echo "debug_sha256=${DEBUG_SHA256}" >> "$GITHUB_OUTPUT"
+            echo "Permanent Debug keystore verified (Public SHA-256: ${DEBUG_SHA256})."
+          fi
+
+          # 2. Decode, validate, and prepare Permanent Release Keystore
+          if [ "$NEED_RELEASE" = "true" ]; then
+            echo "Validating permanent Release keystore..."
+            if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 --decode > /tmp/raw-release.jks 2>/dev/null; then
+              echo "::error::KEYSTORE_BASE64 could not be decoded. Make sure you pasted the complete single-line base64 text from KEYSTORE_BASE64.txt with no extra characters."
+              exit 1
+            fi
+
+            if ! keytool -list -keystore /tmp/raw-release.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Permanent Release keystore validation failed. Check that STORE_PASSWORD and KEY_ALIAS exactly match your Release keystore."
+              exit 1
+            fi
+
+            RELEASE_LIST="$(keytool -list -v -keystore /tmp/raw-release.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS")"
+            RELEASE_SHA256="$(printf '%s\n' "$RELEASE_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            DEST_TYPE="PKCS12"
+            if [ "$STORE_PASSWORD" != "$KEY_PASSWORD" ]; then
+              DEST_TYPE="JKS"
+            fi
+
+            rm -f my-upload-key.jks
+            if ! keytool -importkeystore -noprompt \
+              -srckeystore /tmp/raw-release.jks \
+              -srcstorepass "$STORE_PASSWORD" \
+              -srcalias "$KEY_ALIAS" \
+              -srckeypass "$KEY_PASSWORD" \
+              -destkeystore my-upload-key.jks \
+              -deststoretype "$DEST_TYPE" \
+              -deststorepass "$STORE_PASSWORD" \
+              -destalias upload \
+              -destkeypass "$KEY_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::Permanent Release key password validation failed. Verify that KEY_PASSWORD matches alias KEY_ALIAS inside KEYSTORE_BASE64."
+              exit 1
+            fi
+            rm -f /tmp/raw-release.jks
+
+            if [ -n "$DEBUG_SHA256" ] && [ "$DEBUG_SHA256" = "$RELEASE_SHA256" ]; then
+              echo "::error::Debug and Release keystores have the exact same certificate! Keep Debug and Release keystores separate."
+              exit 1
+            fi
+
             echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=${STORE_PASSWORD}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${KEY_PASSWORD}" >> "$GITHUB_ENV"
-            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Permanent release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Skipping Release APK and Release AAB."
-            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "release_sha256=${RELEASE_SHA256}" >> "$GITHUB_OUTPUT"
+            echo "Permanent Release keystore verified (Public SHA-256: ${RELEASE_SHA256})."
           fi
 
       - name: Build Debug APK
+        if: steps.targets.outputs.build_debug == 'true'
         run: gradle assembleDebug --stacktrace
 
-      - name: Build Release APK & Release AAB (when permanent release credentials are configured)
-        if: steps.signing.outputs.has_release_keystore == 'true'
-        run: gradle assembleRelease bundleRelease --stacktrace
+      - name: Build Release APK
+        if: steps.targets.outputs.build_release_apk == 'true'
+        run: gradle assembleRelease --stacktrace
 
-      - name: Verify Package ID & APK Signature
+      - name: Build Release AAB (Play Store)
+        if: steps.targets.outputs.build_release_aab == 'true'
+        run: gradle bundleRelease --stacktrace
+
+      - name: Verify Package ID, VersionCode & APK/AAB Signatures
         shell: bash
+        env:
+          BUILD_DEBUG: ${{ steps.targets.outputs.build_debug }}
+          BUILD_RELEASE_APK: ${{ steps.targets.outputs.build_release_apk }}
+          BUILD_RELEASE_AAB: ${{ steps.targets.outputs.build_release_aab }}
+          EXPECTED_DEBUG_SHA256: ${{ steps.signing.outputs.debug_sha256 }}
+          EXPECTED_RELEASE_SHA256: ${{ steps.signing.outputs.release_sha256 }}
         run: |
+          set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           AAPT2=$(find "$SDK_DIR/build-tools" -name "aapt2" | sort -V | tail -n 1)
           APKSIGNER=$(find "$SDK_DIR/build-tools" -name "apksigner" | sort -V | tail -n 1)
           EXPECTED_PKG="com.hisabkhataai.hamiflab"
 
-          echo "=== Verifying Debug APK (key mode: ${{ steps.signing.outputs.debug_key_mode }}) ==="
-          DEBUG_BADGING=$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk | head -n 1)
-          echo "$DEBUG_BADGING"
-          echo "$DEBUG_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Debug APK"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E "Verifies|SHA-256 digest"
-
-          if [ "${{ steps.signing.outputs.has_release_keystore }}" = "true" ]; then
-            echo "=== Verifying Release APK ==="
-            RELEASE_BADGING=$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk | head -n 1)
-            echo "$RELEASE_BADGING"
-            echo "$RELEASE_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Release APK"; exit 1; }
-            "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk | grep -E "Verifies|SHA-256 digest"
+          if [ "$BUILD_DEBUG" = "true" ]; then
+            echo "=== Verifying Debug APK ==="
+            DEBUG_BADGING_ALL="$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk)"
+            DEBUG_BADGING="$(printf '%s\n' "$DEBUG_BADGING_ALL" | awk 'NR==1')"
+            echo "$DEBUG_BADGING"
+            printf '%s\n' "$DEBUG_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Debug APK"; exit 1; }
+            DEBUG_CERTS="$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+            printf '%s\n' "$DEBUG_CERTS" | grep -E "Verifies|SHA-256 digest"
+            printf '%s\n' "$DEBUG_CERTS" | grep -qi "$EXPECTED_DEBUG_SHA256" || { echo "::error::Debug APK signature does not match permanent Debug keystore!"; exit 1; }
           fi
 
-      - name: Rename output artifacts
+          if [ "$BUILD_RELEASE_APK" = "true" ]; then
+            echo "=== Verifying Release APK ==="
+            RELEASE_BADGING_ALL="$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk)"
+            RELEASE_BADGING="$(printf '%s\n' "$RELEASE_BADGING_ALL" | awk 'NR==1')"
+            echo "$RELEASE_BADGING"
+            printf '%s\n' "$RELEASE_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Release APK"; exit 1; }
+            RELEASE_CERTS="$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk)"
+            printf '%s\n' "$RELEASE_CERTS" | grep -E "Verifies|SHA-256 digest"
+            printf '%s\n' "$RELEASE_CERTS" | grep -qi "$EXPECTED_RELEASE_SHA256" || { echo "::error::Release APK signature does not match permanent Release keystore!"; exit 1; }
+          fi
+
+          if [ "$BUILD_RELEASE_AAB" = "true" ]; then
+            echo "=== Verifying Release AAB ==="
+            AAB_VERIFY="$(jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab)"
+            printf '%s\n' "$AAB_VERIFY" | grep -E "jar verified|Signature algorithm|Digest algorithm" | awk 'NR<=6'
+            printf '%s\n' "$AAB_VERIFY" | grep -qi "jar verified" || { echo "::error::Release AAB signature verification failed!"; exit 1; }
+          fi
+
+      - name: Prepare Output Artifacts
         shell: bash
+        env:
+          BUILD_DEBUG: ${{ steps.targets.outputs.build_debug }}
+          BUILD_RELEASE_APK: ${{ steps.targets.outputs.build_release_apk }}
+          BUILD_RELEASE_AAB: ${{ steps.targets.outputs.build_release_aab }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/HisabKhataAI-debug.apk
-          if [ "${{ steps.signing.outputs.has_release_keystore }}" = "true" ]; then
+          if [ "$BUILD_DEBUG" = "true" ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk dist/HisabKhataAI-debug.apk
+          fi
+          if [ "$BUILD_RELEASE_APK" = "true" ]; then
             cp app/build/outputs/apk/release/app-release.apk dist/HisabKhataAI-release.apk
+          fi
+          if [ "$BUILD_RELEASE_AAB" = "true" ]; then
             cp app/build/outputs/bundle/release/app-release.aab dist/HisabKhataAI-release.aab
           fi
           ls -lh dist/
 
-      - name: Upload Hisab Khata-AI Debug APK
+      - name: Upload HisabKhataAI-Debug-APK
+        if: steps.targets.outputs.build_debug == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Debug-APK
           path: dist/HisabKhataAI-debug.apk
           if-no-files-found: error
 
-      - name: Upload Hisab Khata-AI Release APK
-        if: steps.signing.outputs.has_release_keystore == 'true'
+      - name: Upload HisabKhataAI-Release-APK
+        if: steps.targets.outputs.build_release_apk == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Release-APK
           path: dist/HisabKhataAI-release.apk
           if-no-files-found: error
 
-      - name: Upload Hisab Khata-AI Release AAB (Play Store)
-        if: steps.signing.outputs.has_release_keystore == 'true'
+      - name: Upload HisabKhataAI-Release-AAB
+        if: steps.targets.outputs.build_release_aab == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: HisabKhataAI-Release-AAB
           path: dist/HisabKhataAI-release.aab
           if-no-files-found: error
 
-      - name: Clean up temporary keystore files
+      - name: Clean up decoded keystore files from runner
         if: always()
         shell: bash
-        run: rm -f debug.keystore my-upload-key.jks
+        run: rm -f debug.keystore my-upload-key.jks /tmp/raw-debug.keystore /tmp/raw-release.jks

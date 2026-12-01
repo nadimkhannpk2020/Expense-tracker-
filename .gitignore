@@ -15,9 +15,20 @@
 .cxx
 local.properties
 .env
+
+# Private Android signing keystores, certificates, passwords & backup bundles
 debug.keystore
+my-upload-key.jks
 *.jks
 *.keystore
 *.p12
+*.pfx
+*.pem
+*.key
+*.b64
+*.base64.txt
+keystore.properties
+signing.properties
+*signing-backup*
+signing-backup/
 /dist/
-
