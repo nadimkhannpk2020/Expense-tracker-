@@ -13,10 +13,6 @@ on:
           - 'Release APK'
           - 'Release AAB'
           - 'All Builds'
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
 
 jobs:
   build-android:
