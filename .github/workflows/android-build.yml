@@ -149,6 +149,10 @@ jobs:
 
             DEBUG_LIST="$(keytool -list -v -keystore /tmp/raw-debug.keystore -storepass "$DEBUG_STORE_PASSWORD" -alias "$DEBUG_KEY_ALIAS")"
             DEBUG_SHA256="$(printf '%s\n' "$DEBUG_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ -z "$DEBUG_SHA256" ]; then
+              echo "::error::Could not read SHA-256 certificate fingerprint from permanent Debug keystore."
+              exit 1
+            fi
             rm -f debug.keystore
             if ! keytool -importkeystore -noprompt \
               -srckeystore /tmp/raw-debug.keystore \
@@ -183,6 +187,10 @@ jobs:
 
             RELEASE_LIST="$(keytool -list -v -keystore /tmp/raw-release.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS")"
             RELEASE_SHA256="$(printf '%s\n' "$RELEASE_LIST" | grep 'SHA256:' | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ -z "$RELEASE_SHA256" ]; then
+              echo "::error::Could not read SHA-256 certificate fingerprint from permanent Release keystore."
+              exit 1
+            fi
             DEST_TYPE="PKCS12"
             if [ "$STORE_PASSWORD" != "$KEY_PASSWORD" ]; then
               DEST_TYPE="JKS"
@@ -245,31 +253,92 @@ jobs:
 
           if [ "$BUILD_DEBUG" = "true" ]; then
             echo "=== Verifying Debug APK ==="
-            DEBUG_BADGING_ALL="$("$AAPT2" dump badging app/build/outputs/apk/debug/app-debug.apk)"
-            DEBUG_BADGING="$(printf '%s\n' "$DEBUG_BADGING_ALL" | awk 'NR==1')"
+            DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+            if [ ! -f "$DEBUG_APK" ]; then
+              echo "::error::Debug APK not found at ${DEBUG_APK}"
+              exit 1
+            fi
+            "$AAPT2" dump badging "$DEBUG_APK" > /tmp/debug-badging.txt
+            DEBUG_BADGING="$(awk 'NR==1' /tmp/debug-badging.txt)"
             echo "$DEBUG_BADGING"
-            printf '%s\n' "$DEBUG_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Debug APK"; exit 1; }
-            DEBUG_CERTS="$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk)"
-            printf '%s\n' "$DEBUG_CERTS" | grep -E "Verifies|SHA-256 digest"
-            printf '%s\n' "$DEBUG_CERTS" | grep -qi "$EXPECTED_DEBUG_SHA256" || { echo "::error::Debug APK signature does not match permanent Debug keystore!"; exit 1; }
+            if ! grep -Fq "name='${EXPECTED_PKG}'" /tmp/debug-badging.txt; then
+              echo "::error::Unexpected package name in Debug APK"
+              exit 1
+            fi
+            if ! "$APKSIGNER" verify --verbose --print-certs "$DEBUG_APK" > /tmp/debug-certs.txt 2>&1; then
+              cat /tmp/debug-certs.txt
+              echo "::error::Debug APK signature verification failed!"
+              exit 1
+            fi
+            grep -E "Verifies|SHA-256 digest" /tmp/debug-certs.txt
+            if ! grep -Fqi "$EXPECTED_DEBUG_SHA256" /tmp/debug-certs.txt; then
+              echo "::error::Debug APK signature does not match permanent Debug keystore!"
+              exit 1
+            fi
+            echo "Debug APK signature verified against permanent Debug keystore (${EXPECTED_DEBUG_SHA256})."
           fi
 
           if [ "$BUILD_RELEASE_APK" = "true" ]; then
             echo "=== Verifying Release APK ==="
-            RELEASE_BADGING_ALL="$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk)"
-            RELEASE_BADGING="$(printf '%s\n' "$RELEASE_BADGING_ALL" | awk 'NR==1')"
+            RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+            if [ ! -f "$RELEASE_APK" ]; then
+              echo "::error::Release APK not found at ${RELEASE_APK}"
+              exit 1
+            fi
+            "$AAPT2" dump badging "$RELEASE_APK" > /tmp/release-badging.txt
+            RELEASE_BADGING="$(awk 'NR==1' /tmp/release-badging.txt)"
             echo "$RELEASE_BADGING"
-            printf '%s\n' "$RELEASE_BADGING" | grep -q "name='${EXPECTED_PKG}'" || { echo "::error::Unexpected package name in Release APK"; exit 1; }
-            RELEASE_CERTS="$("$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk)"
-            printf '%s\n' "$RELEASE_CERTS" | grep -E "Verifies|SHA-256 digest"
-            printf '%s\n' "$RELEASE_CERTS" | grep -qi "$EXPECTED_RELEASE_SHA256" || { echo "::error::Release APK signature does not match permanent Release keystore!"; exit 1; }
+            if ! grep -Fq "name='${EXPECTED_PKG}'" /tmp/release-badging.txt; then
+              echo "::error::Unexpected package name in Release APK"
+              exit 1
+            fi
+            if ! "$APKSIGNER" verify --verbose --print-certs "$RELEASE_APK" > /tmp/release-certs.txt 2>&1; then
+              cat /tmp/release-certs.txt
+              echo "::error::Release APK signature verification failed!"
+              exit 1
+            fi
+            grep -E "Verifies|SHA-256 digest" /tmp/release-certs.txt
+            if ! grep -Fqi "$EXPECTED_RELEASE_SHA256" /tmp/release-certs.txt; then
+              echo "::error::Release APK signature does not match permanent Release keystore!"
+              exit 1
+            fi
+            echo "Release APK signature verified against permanent Release keystore (${EXPECTED_RELEASE_SHA256})."
           fi
 
           if [ "$BUILD_RELEASE_AAB" = "true" ]; then
             echo "=== Verifying Release AAB ==="
-            AAB_VERIFY="$(jarsigner -verify -verbose -certs app/build/outputs/bundle/release/app-release.aab)"
-            printf '%s\n' "$AAB_VERIFY" | grep -E "jar verified|Signature algorithm|Digest algorithm" | awk 'NR<=6'
-            printf '%s\n' "$AAB_VERIFY" | grep -qi "jar verified" || { echo "::error::Release AAB signature verification failed!"; exit 1; }
+            RELEASE_AAB="app/build/outputs/bundle/release/app-release.aab"
+            if [ ! -f "$RELEASE_AAB" ]; then
+              echo "::error::Release AAB not found at ${RELEASE_AAB}"
+              exit 1
+            fi
+            # Write jarsigner output to a file before grepping to prevent SIGPIPE (exit 141)
+            # under pipefail when JDK 21 prints lengthy JarFile/JarInputStream warnings after "jar verified."
+            if ! jarsigner -verify "$RELEASE_AAB" > /tmp/aab-verify.txt 2>&1; then
+              head -n 40 /tmp/aab-verify.txt
+              echo "::error::Release AAB cryptographic signature verification failed (jarsigner exited non-zero)!"
+              exit 1
+            fi
+            if ! grep -Fqi "jar verified." /tmp/aab-verify.txt; then
+              head -n 40 /tmp/aab-verify.txt
+              echo "::error::Release AAB is unsigned or did not report 'jar verified.'!"
+              exit 1
+            fi
+            grep -Fi "jar verified." /tmp/aab-verify.txt | awk 'NR==1'
+
+            # Verify the AAB signer certificate SHA-256 exact-matches the permanent Release keystore
+            if ! keytool -printcert -jarfile "$RELEASE_AAB" > /tmp/aab-cert.txt 2>&1; then
+              cat /tmp/aab-cert.txt
+              echo "::error::Could not extract signing certificate from Release AAB!"
+              exit 1
+            fi
+            grep -E "Owner:|Signature algorithm name:|Subject Public Key Algorithm:|SHA256:" /tmp/aab-cert.txt | awk 'NR<=4'
+            AAB_SHA256="$(grep 'SHA256:' /tmp/aab-cert.txt | awk 'NR==1' | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ -z "$AAB_SHA256" ] || [ "$AAB_SHA256" != "$EXPECTED_RELEASE_SHA256" ]; then
+              echo "::error::Release AAB signature SHA-256 (${AAB_SHA256:-none}) does not match permanent Release keystore (${EXPECTED_RELEASE_SHA256})!"
+              exit 1
+            fi
+            echo "Release AAB signature verified against permanent Release keystore (${AAB_SHA256})."
           fi
 
       - name: Prepare Output Artifacts
@@ -319,4 +388,4 @@ jobs:
       - name: Clean up decoded keystore files from runner
         if: always()
         shell: bash
-        run: rm -f debug.keystore my-upload-key.jks /tmp/raw-debug.keystore /tmp/raw-release.jks
+        run: rm -f debug.keystore my-upload-key.jks /tmp/raw-debug.keystore /tmp/raw-release.jks /tmp/debug-badging.txt /tmp/debug-certs.txt /tmp/release-badging.txt /tmp/release-certs.txt /tmp/aab-verify.txt /tmp/aab-cert.txt
