@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,11 +34,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.theme.RupeeFlowThemeTokens
+import com.example.util.AdMobConfig
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.LoadAdError
+
+private const val TAG = "AdMobBanner"
 
 /**
  * Policy-safe, responsive Google AdMob Anchored Adaptive Banner anchored cleanly at the
@@ -45,6 +53,8 @@ import com.google.android.gms.ads.AdView
  * Play Store & AdMob compliance safeguards:
  * - Clear visual divider and spacing above the banner so it never touches buttons or content.
  * - Fixed minimum height reserved up front to prevent sudden layout shifts / accidental clicks.
+ * - Waits for [AdMobConfig.isSdkInitialized] before loading so ad requests never contend with
+ *   GMS service startup on cold launch.
  * - Uses official Google AdMob SDK `AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize`.
  * - Properly pauses, resumes, and destroys the underlying `AdView` with the Compose lifecycle.
  */
@@ -58,6 +68,7 @@ fun AdMobBannerSection(
     val tokens = RupeeFlowThemeTokens.colors
     val isInspection = LocalInspectionMode.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val isSdkInitialized by AdMobConfig.isSdkInitialized.collectAsStateWithLifecycle()
     val bannerCd = stringResource(R.string.cd_ad_banner)
 
     Surface(
@@ -102,7 +113,8 @@ fun AdMobBannerSection(
                 } else {
                     AdaptiveAdMobBannerView(
                         adUnitId = adUnitId,
-                        adWidthDp = adWidthDp
+                        adWidthDp = adWidthDp,
+                        isSdkInitialized = isSdkInitialized
                     )
                 }
             }
@@ -115,7 +127,8 @@ fun AdMobBannerSection(
 @Composable
 private fun AdaptiveAdMobBannerView(
     adUnitId: String,
-    adWidthDp: Int
+    adWidthDp: Int,
+    isSdkInitialized: Boolean
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -124,11 +137,27 @@ private fun AdaptiveAdMobBannerView(
         resolveAdaptiveBannerSize(context, adWidthDp)
     }
 
+    val reservedHeightDp = adaptiveSize.height.coerceAtLeast(50).dp
+
+    if (!isSdkInitialized) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = reservedHeightDp)
+        )
+        return
+    }
+
     val adView = remember(context, adUnitId, adaptiveSize) {
         runCatching {
             AdView(context).apply {
                 this.adUnitId = adUnitId
                 setAdSize(adaptiveSize)
+                adListener = object : AdListener() {
+                    override fun onAdFailedToLoad(adError: LoadAdError) {
+                        Log.d(TAG, "Banner test ad not loaded (code=${adError.code}): ${adError.message}")
+                    }
+                }
                 loadAd(AdRequest.Builder().build())
             }
         }.getOrNull()
@@ -148,8 +177,6 @@ private fun AdaptiveAdMobBannerView(
             adView?.destroy()
         }
     }
-
-    val reservedHeightDp = adaptiveSize.height.coerceAtLeast(50).dp
 
     Box(
         modifier = Modifier

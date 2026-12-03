@@ -1,5 +1,15 @@
 package com.example.util
 
+import android.content.Context
+import android.os.Build
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.RequestConfiguration
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * Centralized Google AdMob configuration for Hisab Khata-AI.
  *
@@ -30,4 +40,33 @@ object AdMobConfig {
 
     /** Reminder Details (Repeats / Recurring) screen bottom fixed responsive banner. */
     const val REMINDER_DETAILS_BANNER_ID: String = TEST_BANNER_AD_UNIT_ID
+
+    private val initStarted = AtomicBoolean(false)
+    private val _isSdkInitialized = MutableStateFlow(false)
+    val isSdkInitialized: StateFlow<Boolean> = _isSdkInitialized.asStateFlow()
+
+    /**
+     * Initializes the Google Mobile Ads SDK once on a background thread and notifies
+     * banner placements via [isSdkInitialized] so `AdView.loadAd` never races against
+     * GMS service binding during app cold start.
+     */
+    fun initialize(context: Context) {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            return
+        }
+        if (!initStarted.compareAndSet(false, true)) {
+            return
+        }
+        runCatching {
+            val requestConfiguration = RequestConfiguration.Builder()
+                .setTestDeviceIds(listOf(AdRequest.DEVICE_ID_EMULATOR))
+                .build()
+            MobileAds.setRequestConfiguration(requestConfiguration)
+            MobileAds.initialize(context.applicationContext) {
+                _isSdkInitialized.value = true
+            }
+        }.onFailure {
+            initStarted.set(false)
+        }
+    }
 }

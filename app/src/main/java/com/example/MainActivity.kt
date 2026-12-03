@@ -1,6 +1,5 @@
 package com.example
 
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -100,7 +99,6 @@ import com.example.ui.theme.RupeeFlowThemeTokens
 import com.example.util.AdMobConfig
 import com.example.util.GroupExpenseWithSplits
 import com.example.viewmodel.RupeeFlowViewModel
-import com.google.android.gms.ads.MobileAds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -121,10 +119,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { MobileAds.initialize(this@MainActivity) {} }
-            }
+        lifecycleScope.launch(Dispatchers.IO) {
+            AdMobConfig.initialize(applicationContext)
         }
         setContent {
             RupeeFlowApp()
