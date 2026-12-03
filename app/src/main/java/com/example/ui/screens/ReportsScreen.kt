@@ -52,6 +52,7 @@ import com.example.data.model.DateFilterRange
 import com.example.data.model.ReportType
 import com.example.data.model.TransactionType
 import com.example.data.model.UdharTransactionType
+import com.example.ui.components.AdMobBannerSection
 import com.example.ui.components.CategoryDonutChart
 import com.example.ui.components.CategoryHorizontalBarList
 import com.example.ui.components.EmptyStateCard
@@ -60,6 +61,7 @@ import com.example.ui.components.MonthlyTrendLineChart
 import com.example.ui.components.RupeeFlowCard
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.theme.RupeeFlowThemeTokens
+import com.example.util.AdMobConfig
 import com.example.util.CurrencyFormatter
 import com.example.util.DateUtils
 import com.example.util.ExportManager
@@ -347,13 +349,18 @@ fun ReportsScreen(
         onShowMessage("Generated Excel (.xls) report")
     }
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(tokens.canvas)
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // Header with Back button
         item {
             Row(
@@ -694,6 +701,12 @@ fun ReportsScreen(
                 }
             }
         }
+        }
+
+        AdMobBannerSection(
+            adUnitId = AdMobConfig.RESULT_SCREEN_BANNER_ID,
+            testTag = "result_screen_banner_ad"
+        )
     }
 
     if (showCustomDialog) {

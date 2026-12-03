@@ -1,9 +1,11 @@
 package com.example
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +69,7 @@ import com.example.data.local.TransactionEntity
 import com.example.data.model.DateFilterRange
 import com.example.data.model.TransactionType
 import com.example.data.model.UdharTransactionType
+import com.example.ui.components.AdMobBannerSection
 import com.example.ui.components.FriendsQuickActionSheet
 import com.example.ui.components.GlobalContextFab
 import com.example.ui.components.GlobalFabContext
@@ -94,8 +97,12 @@ import com.example.ui.screens.UdharKhataScreen
 import com.example.ui.screens.UdharTransactionEditorDialog
 import com.example.ui.theme.RupeeFlowTheme
 import com.example.ui.theme.RupeeFlowThemeTokens
+import com.example.util.AdMobConfig
 import com.example.util.GroupExpenseWithSplits
 import com.example.viewmodel.RupeeFlowViewModel
+import com.google.android.gms.ads.MobileAds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 private enum class AppTab(
     val route: String,
@@ -114,6 +121,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { MobileAds.initialize(this@MainActivity) {} }
+            }
+        }
         setContent {
             RupeeFlowApp()
         }
@@ -265,11 +277,23 @@ fun RupeeFlowApp(
                     )
                 },
                 bottomBar = {
-                    if (!isWideScreen && !isShowingFullScreen) {
-                        HisabKhataBottomBar(
-                            activeTab = activeTab,
-                            onSelectTab = { tab -> activeTab = tab }
-                        )
+                    val showHomeBanner = activeTab == AppTab.HOME && !isShowingFullScreen
+                    if (!isShowingFullScreen && (!isWideScreen || showHomeBanner)) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (showHomeBanner) {
+                                AdMobBannerSection(
+                                    adUnitId = AdMobConfig.HOME_DASHBOARD_BANNER_ID,
+                                    testTag = "home_dashboard_banner_ad",
+                                    applyNavigationBarsPadding = isWideScreen
+                                )
+                            }
+                            if (!isWideScreen) {
+                                HisabKhataBottomBar(
+                                    activeTab = activeTab,
+                                    onSelectTab = { tab -> activeTab = tab }
+                                )
+                            }
+                        }
                     }
                 }
             ) { innerPadding ->

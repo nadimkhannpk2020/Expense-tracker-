@@ -29,4 +29,6 @@
     <string name="cd_settings">Profile and settings</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_close">Close screen</string>
+    <string name="ad_banner_label">Sponsored Test Ad</string>
+    <string name="cd_ad_banner">Advertisement banner</string>
 </resources>

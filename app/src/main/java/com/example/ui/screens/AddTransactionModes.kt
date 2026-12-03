@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -554,7 +555,8 @@ fun VoiceAiCaptureSection(
 fun ReceiptAiScanSection(
     state: RupeeFlowUiState,
     onApplyScanned: (ScannedReceiptData, String, String) -> Unit,
-    onSaveScannedDirectly: (ScannedReceiptData, String, String) -> Unit
+    onSaveScannedDirectly: (ScannedReceiptData, String, String) -> Unit,
+    onScanResultChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -568,6 +570,10 @@ fun ReceiptAiScanSection(
     var scanError by remember { mutableStateOf<String?>(null) }
     var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var itemsExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scannedData != null) {
+        onScanResultChanged(scannedData != null)
+    }
 
     fun runOcrOnUri(uri: Uri) {
         selectedImageUri = uri

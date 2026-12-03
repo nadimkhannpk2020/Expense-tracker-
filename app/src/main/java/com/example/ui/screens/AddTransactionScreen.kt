@@ -69,11 +69,13 @@ import com.example.data.local.TransactionEntity
 import com.example.data.model.PaymentMethod
 import com.example.data.model.RecurrenceFrequency
 import com.example.data.model.TransactionType
+import com.example.ui.components.AdMobBannerSection
 import com.example.ui.components.RupeeFlowCard
 import com.example.ui.components.RupeeFlowDatePickerDialog
 import com.example.ui.components.RupeeFlowSegmentedTabs
 import com.example.ui.components.SegmentTabItem
 import com.example.ui.theme.RupeeFlowThemeTokens
+import com.example.util.AdMobConfig
 import com.example.util.SmartCategorySuggester
 import com.example.viewmodel.RupeeFlowUiState
 
@@ -101,6 +103,7 @@ fun AddExpenseScreen(
     val expenseCategories = state.expenseCategories
 
     var captureMode by remember(initialCaptureMode) { mutableStateOf(initialCaptureMode) }
+    var hasScanResult by remember { mutableStateOf(false) }
     var amountText by remember(editingTransaction) {
         mutableStateOf(
             editingTransaction?.amount?.let {
@@ -231,13 +234,18 @@ fun AddExpenseScreen(
         onClose()
     }
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(tokens.canvas),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 48.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(tokens.canvas)
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         item {
             EntryScreenTopBar(
                 title = if (editingTransaction != null) "Edit Expense" else "Add Expense",
@@ -334,7 +342,8 @@ fun AddExpenseScreen(
                             )
                             onSave(tx, null)
                             onClose()
-                        }
+                        },
+                        onScanResultChanged = { hasScanResult = it }
                     )
                 }
             }
@@ -642,6 +651,14 @@ fun AddExpenseScreen(
                     }
                 }
             }
+        }
+        }
+
+        if (captureMode == "scan") {
+            AdMobBannerSection(
+                adUnitId = if (hasScanResult) AdMobConfig.RESULT_SCREEN_BANNER_ID else AdMobConfig.AI_SCAN_BANNER_ID,
+                testTag = if (hasScanResult) "scan_result_banner_ad" else "ai_scan_banner_ad"
+            )
         }
     }
 
