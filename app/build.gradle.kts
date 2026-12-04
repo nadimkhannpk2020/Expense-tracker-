@@ -18,8 +18,8 @@ val versionProps = Properties().apply {
     load(StringReader(versionPropsText))
   }
 }
-val baseVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 2
-val baseVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "1.1.0"
+val baseVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 4
+val baseVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "4.0"
 val ciBuildNumber = (
   providers.environmentVariable("GITHUB_RUN_NUMBER").orNull
     ?: providers.environmentVariable("BUILD_NUMBER").orNull
